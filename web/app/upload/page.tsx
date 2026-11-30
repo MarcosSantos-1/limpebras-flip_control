@@ -886,7 +886,11 @@ export default function UploadPage() {
           : apiService.uploadDdmxLight;
       const result = await uploader(file);
       setUploadState(target, { status: "success", result });
-      toast.success(`${result?.tipo_detectado_label || "Arquivo"} importado com sucesso.`);
+      const espelho = Number(result?.espelho_climp ?? 0);
+      toast.success(
+        `${result?.tipo_detectado_label || "Arquivo"} importado com sucesso.` +
+          (espelho > 0 ? ` ${result?.total ?? 0} linhas DDMX + ${espelho} do espelho CLIMP.` : "")
+      );
       await loadOverview();
     } catch (error) {
       const message = getErrorMessage(error);

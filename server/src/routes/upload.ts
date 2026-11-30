@@ -18,6 +18,7 @@ import { parseSetoresModulosWorkbook } from "../services/parseSetoresModulos.js"
 import { enrichDadosBateriaFromSetoresModulos } from "../services/enrichDadosBateriaFromSetores.js";
 import { normalizarSetor, parseSetor, resolveTipoServicoExibicao } from "../constants/ipt.js";
 import { maximosDiariosPorPlano } from "../services/ddmx-operacional.js";
+import { isLinhaEspelhoClimp, planoBaseEspelho } from "../services/climp-espelho.js";
 import { parseConsolidadoVeiculos, parseConsolidadoVarricao } from "../services/parseRelatorioConsolidado.js";
 import { type ReportLinhaRaw } from "../services/estimarDataReport.js";
 import { resolverDatasReport, extrairDataPlanejadaRaw } from "../services/resolverDatasReport.js";
@@ -1731,12 +1732,41 @@ export const uploadRoutes: FastifyPluginAsync = async (fastify) => {
     sourceFile: string
   ) => {
     const parseType = ddmxParseConfig[target];
-    const rows = parseIptWorkbook(buffer, parseType);
+    const todas = parseIptWorkbook(buffer, parseType);
+    // Light e varrição trazem o espelho CLIMP (rota "-AAAA"): vai para tabela própria.
+    const aceitaEspelho = target !== "compactadores";
+    const espelho = aceitaEspelho ? todas.filter((r) => isLinhaEspelhoClimp(r.raw)) : [];
+    const rows = aceitaEspelho ? todas.filter((r) => !isLinhaEspelhoClimp(r.raw)) : todas;
 
     const client = await pool.connect();
     try {
       let inserted = 0;
       let updated = 0;
+      let espelhoInseridos = 0;
+      let espelhoAtualizados = 0;
+      for (const row of espelho) {
+        const rota = String(row.raw.rota ?? "").trim();
+        const plano = planoBaseEspelho(rota).toUpperCase();
+        const result = await client.query(
+          `INSERT INTO ipt_climp_espelho (
+            subtipo, record_key, rota, plano, setor, data_referencia, servico, raw, source_file, updated_at
+          ) VALUES ($1, $2, $3, $4, $4, $5, $6, $7::jsonb, $8, NOW())
+          ON CONFLICT (subtipo, record_key)
+          DO UPDATE SET
+            rota = EXCLUDED.rota,
+            plano = EXCLUDED.plano,
+            setor = EXCLUDED.setor,
+            data_referencia = EXCLUDED.data_referencia,
+            servico = EXCLUDED.servico,
+            raw = EXCLUDED.raw,
+            source_file = EXCLUDED.source_file,
+            updated_at = NOW()
+          RETURNING (xmax = 0) AS inserted`,
+          [target, row.recordKey, rota, plano, row.dataReferencia, row.servico || null, JSON.stringify(row.raw), sourceFile]
+        );
+        if (Boolean(result.rows[0]?.inserted)) espelhoInseridos += 1;
+        else espelhoAtualizados += 1;
+      }
 
       if (target === "varricao") {
         for (const row of rows) {
@@ -1805,6 +1835,9 @@ export const uploadRoutes: FastifyPluginAsync = async (fastify) => {
         atualizados: updated,
         duplicados: 0,
         erros: 0,
+        espelho_climp: espelho.length,
+        espelho_climp_inseridos: espelhoInseridos,
+        espelho_climp_atualizados: espelhoAtualizados,
         ultimo_import: new Date().toISOString(),
         source_file: sourceFile,
       };
@@ -3384,6 +3417,7 @@ export const uploadRoutes: FastifyPluginAsync = async (fastify) => {
     );
     const r2 = await pool.query(`DELETE FROM ipt_ddmx_varricao RETURNING id`);
     const r3 = await pool.query(`DELETE FROM ipt_ddmx_veiculos RETURNING id`);
+    await pool.query(`DELETE FROM ipt_climp_espelho`).catch(() => {});
     invalidatePrefix("ipt_preview");
     invalidatePrefix("kpis");
     return { deleted: (r1.rowCount ?? 0) + (r2.rowCount ?? 0) + (r3.rowCount ?? 0) };
@@ -3391,6 +3425,7 @@ export const uploadRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.post("/upload/clear-ddmx-varricao", async (_request, reply) => {
     const r = await pool.query(`DELETE FROM ipt_ddmx_varricao RETURNING id`);
+    await pool.query(`DELETE FROM ipt_climp_espelho WHERE subtipo = 'varricao'`).catch(() => {});
     invalidatePrefix("ipt_preview");
     invalidatePrefix("kpis");
     return { deleted: r.rowCount ?? 0 };
@@ -3405,6 +3440,7 @@ export const uploadRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.post("/upload/clear-ddmx-light", async (_request, reply) => {
     const r = await pool.query(`DELETE FROM ipt_ddmx_veiculos WHERE subtipo = 'light' RETURNING id`);
+    await pool.query(`DELETE FROM ipt_climp_espelho WHERE subtipo = 'light'`).catch(() => {});
     invalidatePrefix("ipt_preview");
     invalidatePrefix("kpis");
     return { deleted: r.rowCount ?? 0 };

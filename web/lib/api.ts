@@ -208,6 +208,40 @@ export interface DdmxLeitura {
   percentualExecucao: number | null;
 }
 
+export type EspelhoDespacho = {
+  plano: string;
+  servico: string;
+  subprefeitura: string | null;
+  data: string;
+  ddmx: number | null;
+  climp: number | null;
+  real: number | null;
+  fonteReal: 'DDMX' | 'CLIMP' | 'EMPATE' | null;
+  temDdmx: boolean;
+  temClimp: boolean;
+  bateriaDdmx: string | null;
+  bateriaClimp: string | null;
+  bateriaClimpPercentual: number | null;
+  bateriaClimpDesatualizada: boolean | null;
+  ultimaComunicacaoClimp: string | null;
+};
+
+export type EspelhoPareamentoResponse = {
+  periodo: { inicio: string; fim: string };
+  resumo: {
+    despachos: number;
+    pareados: number;
+    soDdmx: number;
+    soClimp: number;
+    climpMaior: number;
+    ddmxMaior: number;
+    mediaDdmx: number | null;
+    mediaClimp: number | null;
+    mediaReal: number | null;
+  };
+  despachos: EspelhoDespacho[];
+};
+
 export interface DdmxModulo {
   ddmxCodigo: string;
   instalacao: string | null;
@@ -218,6 +252,9 @@ export interface DdmxModulo {
   servicos: string[];
   leitura: DdmxLeitura | null;
   statusBateria: StatusBateriaDdmx;
+  /** Espelho CLIMP das mesmas rotas (null no Full / sem espelho). */
+  leituraClimp?: DdmxLeitura | null;
+  statusBateriaClimp?: StatusBateriaDdmx | null;
   motivoSugerido: string;
   execucaoMedia30: number | null;
   diasComLeitura30: number;
@@ -897,7 +934,7 @@ export interface SetorModuloPatch {
 export interface PortatilAtribuicao {
   subprefeitura: string | null;
   servico: string | null;
-  origem: "historico" | "manual";
+  origem: "historico" | "cco" | "manual";
 }
 
 /** Uma importação de status de bateria do portátil. */
@@ -920,6 +957,9 @@ export interface PortatilModulo {
   ultimaComunicacao: string | null;
   atribuicao: PortatilAtribuicao | null;
   historico: PortatilHistoricoPonto[];
+  /** Na lista do CCO (false = oculto). */
+  acompanhado?: boolean;
+  cco?: { turnos: string | null; subprefeituras: string | null; servicos: string | null } | null;
 }
 
 export interface PortatilTroca {
@@ -1602,8 +1642,13 @@ export const apiService = {
     return data;
   },
   /** Série diária de execução só com DDMX (sem report CLIMP). */
-  getDdmxSerie: async (inicio: string, fim: string, servico?: string): Promise<DdmxSerieResponse> => {
-    const { data } = await api.get('/ipt/ddmx/serie', { params: { inicio, fim, servico }, timeout: 60_000 });
+  getDdmxSerie: async (inicio: string, fim: string, servico?: string, fonte?: 'ddmx' | 'climp' | 'real'): Promise<DdmxSerieResponse> => {
+    const { data } = await api.get('/ipt/ddmx/serie', { params: { inicio, fim, servico, fonte }, timeout: 60_000 });
+    return data;
+  },
+  /** Pareamento DDMX × espelho CLIMP (light/varrição). Real = maior dos dois. */
+  getEspelhoPareamento: async (inicio: string, fim: string, servico?: string, sub?: string): Promise<EspelhoPareamentoResponse> => {
+    const { data } = await api.get('/ipt/espelho/pareamento', { params: { inicio, fim, servico, sub }, timeout: 60_000 });
     return data;
   },
   getDdmxModulos: async (): Promise<{ atualizadoAte: string; modulos: DdmxModulo[] }> => {

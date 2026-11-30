@@ -102,8 +102,8 @@ const pct = (value?: number | null) => (value == null ? "--" : `${value.toFixed(
 const clamp = (value: number, min = 0, max = 100) => Math.min(max, Math.max(min, value));
 const fonteOperacionalLabel = (fonte?: FonteAgregadaOperacional) => {
   if (fonte === "ddmx") return "DDMX";
-  if (fonte === "mista") return "SELIMP + DDMX";
-  if (fonte === "selimp") return "SELIMP";
+  if (fonte === "mista") return "CLIMP + DDMX";
+  if (fonte === "selimp") return "CLIMP";
   return "Sem dados";
 };
 
@@ -129,11 +129,11 @@ const EXPANDED_ROW =
   "bg-linear-to-r from-emerald-600 via-emerald-600 to-teal-700 text-zinc-100 shadow-[0_8px_24px_-12px_rgba(16,185,129,0.85)] [&_*]:!text-zinc-100";
 
 /**
- * O report deixou de trazer o percentual de execução SELIMP.
+ * % de execução CLIMP: report SELIMP ou, sem ele, o espelho CLIMP das planilhas DDMX (rota "-AAAA").
  * A coluna fica isolada aqui: `true` devolve o % de execução na tabela principal
  * e na tabela de detalhes. A bateria SELIMP continua visível nos dois lugares.
  */
-const SHOW_COLUNA_EXECUCAO_SELIMP = false;
+const SHOW_COLUNA_EXECUCAO_SELIMP = true;
 const COMPARATIVO_COLSPAN = SHOW_COLUNA_EXECUCAO_SELIMP ? 9 : 8;
 
 /** Subcard NEUTRO (acinzentado tipo cards de Contestação): superfície sólida e
@@ -982,10 +982,23 @@ export default function IPTPage() {
     setServiceEvolutionPoints([]);
     try {
       // Sem report CLIMP: snapshots diários reconstruídos do DDMX (1 despacho = plano/dia).
-      const ddmx = await apiService.getDdmxSerie(inicio, fim, label);
-      if (ddmx.serie.length > 0) {
+      const [ddmx, climp] = await Promise.all([
+        apiService.getDdmxSerie(inicio, fim, label),
+        apiService.getDdmxSerie(inicio, fim, label, "climp").catch(() => null),
+      ]);
+      const climpPorData = new Map((climp?.serie ?? []).map((p) => [p.data, p]));
+      if (ddmx.serie.length > 0 || climpPorData.size > 0) {
+        const ddmxPorData = new Map(ddmx.serie.map((p) => [p.data, p]));
+        // União das datas: o espelho CLIMP pode ter dias sem DDMX (e vice-versa).
+        const datas = [...new Set([...ddmxPorData.keys(), ...climpPorData.keys()])].sort();
         setServiceEvolutionPoints(
-          ddmx.serie.map((p) => ({
+          datas.map((data) => {
+            const c = climpPorData.get(data);
+            const p = ddmxPorData.get(data);
+            if (!p) return { date: data, value: null, climpValue: c?.percentualAcumulado ?? null, climpDayValue: c?.percentualDia ?? null };
+            return {
+            climpValue: c?.percentualAcumulado ?? null,
+            climpDayValue: c?.percentualDia ?? null,
             date: p.data,
             value: p.percentualAcumulado,
             secondaryValue: p.percentualAcumuladoSemZerados,
@@ -995,7 +1008,8 @@ export default function IPTPage() {
             zeroCount: p.zeradosAcumulados,
             dayZeroCount: p.zerados,
             meta: `${p.planos} planos | ${p.zeradosAcumulados} zerados acumulados | ${p.bateriaDesatualizada} c/ bateria desatualizada no dia`,
-          }))
+            };
+          })
         );
         return;
       }
@@ -1373,6 +1387,29 @@ export default function IPTPage() {
     const list = [...(iptPreviewCards?.subprefeituras ?? [])];
     list.sort((a, b) => (b.media_execucao ?? -1) - (a.media_execucao ?? -1));
     return list;
+  }, [iptPreviewCards]);
+
+  /** % CLIMP (report/espelho) e % DDMX por serviço, ponderados por despacho. */
+  const climpDdmxPorServico = useMemo(() => {
+    const acc = new Map<string, { cs: number; cn: number; ds: number; dn: number }>();
+    for (const row of iptPreviewCards?.comparativo?.itens ?? []) {
+      const k = row.tipo_servico || "Não informado";
+      const cur = acc.get(k) ?? { cs: 0, cn: 0, ds: 0, dn: 0 };
+      const dSel = row.despachos_selimp ?? 0;
+      const dNos = row.raw_nosso_count ?? 0;
+      if (row.percentual_selimp != null && dSel > 0) {
+        cur.cs += row.percentual_selimp * dSel;
+        cur.cn += dSel;
+      }
+      if (row.percentual_nosso != null && dNos > 0) {
+        cur.ds += row.percentual_nosso * dNos;
+        cur.dn += dNos;
+      }
+      acc.set(k, cur);
+    }
+    const out = new Map<string, { climp: number | null; ddmx: number | null }>();
+    for (const [k, v] of acc) out.set(k, { climp: v.cn ? v.cs / v.cn : null, ddmx: v.dn ? v.ds / v.dn : null });
+    return out;
   }, [iptPreviewCards]);
 
   const topServicos = useMemo(() => {
@@ -2242,7 +2279,7 @@ export default function IPTPage() {
                 <div>
                   <CardTitle className="text-base">Subprefeituras (Percentual operacional)</CardTitle>
                   <CardDescription>
-                    Execução operacional: SELIMP quando disponível, com fallback DDMX por plano/dia.
+                    Execução operacional: CLIMP (report ou espelho) quando disponível — no espelho vale o maior entre CLIMP e DDMX; senão, DDMX.
                   </CardDescription>
                 </div>
                 <span className="text-xs font-medium text-muted-foreground bg-muted/50 px-2 py-1 rounded-full">
@@ -2438,7 +2475,7 @@ export default function IPTPage() {
                 <div>
                   <CardTitle className="text-base">Serviços (ativos)</CardTitle>
                   <CardDescription>
-                    Execução operacional: SELIMP quando disponível, com fallback DDMX por plano/dia.
+                    Execução operacional: CLIMP (report ou espelho) quando disponível — no espelho vale o maior entre CLIMP e DDMX; senão, DDMX.
                   </CardDescription>
                 </div>
                 <span className="text-xs font-medium text-muted-foreground bg-muted/50 px-2 py-1 rounded-full">
@@ -2498,6 +2535,16 @@ export default function IPTPage() {
                       <span>Despachado {pct(item.cobertura_despachos)}</span>
                       <span>{item.despachos_nao_despachados ?? 0} nao desp.</span>
                     </div>
+                    {(() => {
+                      const cd = climpDdmxPorServico.get(item.tipo_servico || "Não informado")
+                      if (!cd || (cd.climp == null && cd.ddmx == null)) return null
+                      return (
+                        <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-medium text-amber-600 dark:text-amber-400">CLIMP {pct(cd.climp)}</span>
+                          <span className="font-medium text-sky-600 dark:text-sky-400">DDMX {pct(cd.ddmx)}</span>
+                        </div>
+                      )
+                    })()}
                   </button>
                 ))}
                 {topServicos.length > 0 && (
@@ -2538,7 +2585,7 @@ export default function IPTPage() {
           open={serviceEvolutionOpen}
           onOpenChange={setServiceEvolutionOpen}
           title={`Evolução do serviço - ${serviceEvolutionTitle}`}
-          description="Snapshots diários reconstruídos do rastreador DDMX (sem report CLIMP): % acumulado e do dia, despachos e zerados até cada data."
+          description="Snapshots diários do rastreador DDMX: % acumulado e do dia, despachos e zerados. A linha tracejada é o espelho CLIMP (light e varrição)."
           primaryLabel="% acumulado com zerados"
           secondaryLabel="% acumulado sem zerados"
           points={serviceEvolutionPoints}
@@ -2945,9 +2992,9 @@ export default function IPTPage() {
                             type="button"
                             onClick={() => setHeaderMenuOpen((prev) => (prev === "selimp" ? null : "selimp"))}
                             className="w-full rounded-xl bg-background/80 px-2 py-2 text-left text-[11px] font-bold uppercase tracking-wide shadow-md transition-all duration-200 hover:-translate-y-0.5 hover:bg-background hover:shadow-lg flex items-center justify-between gap-2"
-                            title="Média ponderada SELIMP no período apurado (conforme filtros)"
+                            title="Média ponderada CLIMP (report ou espelho) no período apurado (conforme filtros)"
                           >
-                            <span className="inline-flex items-center gap-1 min-w-0 truncate">📈 SELIMP {getSortLabel("selimp")}</span>
+                            <span className="inline-flex items-center gap-1 min-w-0 truncate">📈 CLIMP {getSortLabel("selimp")}</span>
                             <span
                               className={`shrink-0 text-sm font-extrabold tabular-nums normal-case tracking-normal ${getMediaPeriodoClass(filteredTableMedias.selimp, 70)}`}
                             >
@@ -3076,7 +3123,7 @@ export default function IPTPage() {
                                     checked={origemFilterValues.includes(origem)}
                                     onChange={() => toggleOrigemFilterValue(origem)}
                                   />
-                                  {origem === "ambos" ? "Ambos" : origem === "somente_selimp" ? "Só SELIMP" : origem === "somente_nosso" ? "Só DDMX" : "(--) sem despacho"}
+                                  {origem === "ambos" ? "Ambos" : origem === "somente_selimp" ? "Só CLIMP" : origem === "somente_nosso" ? "Só DDMX" : "(--) sem despacho"}
                                 </label>
                               ))}
                               <div className="mt-1 flex gap-1">
@@ -3264,7 +3311,7 @@ export default function IPTPage() {
                                     : origemEfetiva === "ambos"
                                     ? "Ambos"
                                     : origemEfetiva === "somente_selimp"
-                                    ? "Só SELIMP"
+                                    ? "Só CLIMP"
                                     : "Só DDMX"}
                                 </span>
                               );
@@ -3518,7 +3565,7 @@ export default function IPTPage() {
                                               <th className="text-left py-2 px-2">
                                                 <span className="flex items-center gap-1"><Check className="h-3.5 w-3.5" /> Esperado?</span>
                                               </th>
-                                              {SHOW_COLUNA_EXECUCAO_SELIMP && <th className="text-left py-2 px-2">% SELIMP</th>}
+                                              {SHOW_COLUNA_EXECUCAO_SELIMP && <th className="text-left py-2 px-2">% CLIMP</th>}
                                               <th className="text-left py-2 px-2">
                                                 <span className="flex items-center gap-1"><Battery className="h-3.5 w-3.5" /> Bat. SELIMP</span>
                                               </th>

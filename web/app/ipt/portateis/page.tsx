@@ -112,7 +112,15 @@ function fmtPct(value: number | null, raw: string | null): string {
 }
 
 export default function PortateisPage() {
-  const [modulos, setModulos] = useState<PortatilModulo[]>([]);
+  const [todosModulos, setModulos] = useState<PortatilModulo[]>([]);
+  /** Só os portáteis da lista do CCO são acompanhados; o resto fica em "Ocultos". */
+  const [verOcultos, setVerOcultos] = useState(false);
+  const totalOcultos = useMemo(() => todosModulos.filter((m) => m.acompanhado === false).length, [todosModulos]);
+  const totalAcompanhados = todosModulos.length - totalOcultos;
+  const modulos = useMemo(
+    () => todosModulos.filter((m) => (verOcultos ? m.acompanhado === false : m.acompanhado !== false)),
+    [todosModulos, verOcultos],
+  );
   const [servicos, setServicos] = useState<string[]>([]);
   const [dataExportacao, setDataExportacao] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -328,10 +336,22 @@ export default function PortateisPage() {
                 <p className="text-xs text-muted-foreground">Online e offline. A equipe é a sub e o serviço, sem mapa.</p>
               </div>
             </div>
-            <Button type="button" variant="ghost" size="sm" className="text-xs text-muted-foreground" onClick={() => void load()}>
-              <RefreshCw className={cn("mr-1.5 h-3.5 w-3.5", loading && "animate-spin")} />
-              Exportação: {fmtExportacao(dataExportacao)}
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant={verOcultos ? "default" : "outline"}
+                size="sm"
+                className="text-xs"
+                title="Portáteis fora da lista do CCO ficam ocultos"
+                onClick={() => setVerOcultos((v) => !v)}
+              >
+                {verOcultos ? `Ver acompanhados (${totalAcompanhados})` : `Ocultos (${totalOcultos})`}
+              </Button>
+              <Button type="button" variant="ghost" size="sm" className="text-xs text-muted-foreground" onClick={() => void load()}>
+                <RefreshCw className={cn("mr-1.5 h-3.5 w-3.5", loading && "animate-spin")} />
+                Exportação: {fmtExportacao(dataExportacao)}
+              </Button>
+            </div>
           </div>
         </div>
 

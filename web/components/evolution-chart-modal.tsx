@@ -37,6 +37,9 @@ export type EvolutionSeriesPoint = {
   zeroCount?: number
   dayZeroCount?: number
   meta?: string
+  /** Espelho CLIMP: % acumulado e % do dia do mesmo serviço. */
+  climpValue?: number | null
+  climpDayValue?: number | null
 }
 
 type EvolutionChartModalProps = {
@@ -85,6 +88,7 @@ export function EvolutionChartModal({
   const textColor = isDark ? "rgba(244,244,245,0.82)" : "rgba(39,39,42,0.78)"
   const tickStep = labels.length > 18 ? Math.ceil(labels.length / 9) : labels.length > 10 ? 2 : 1
   const hasSecondary = Boolean(secondaryLabel) && sortedPoints.some((point) => point.secondaryValue != null)
+  const hasClimp = sortedPoints.some((point) => point.climpValue != null)
 
   const chartData = {
     labels,
@@ -109,6 +113,23 @@ export function EvolutionChartModal({
               borderColor: "rgb(16, 185, 129)",
               backgroundColor: "rgba(16, 185, 129, 0.10)",
               pointBackgroundColor: "rgb(16, 185, 129)",
+              pointRadius: 3,
+              pointHoverRadius: 5,
+              fill: false,
+              tension: 0.35,
+              spanGaps: true,
+            },
+          ]
+        : []),
+      ...(hasClimp
+        ? [
+            {
+              label: "% acumulado CLIMP (espelho)",
+              data: sortedPoints.map((point) => point.climpValue ?? null),
+              borderColor: "rgb(245, 158, 11)",
+              backgroundColor: "rgba(245, 158, 11, 0.10)",
+              pointBackgroundColor: "rgb(245, 158, 11)",
+              borderDash: [6, 4],
               pointRadius: 3,
               pointHoverRadius: 5,
               fill: false,
@@ -183,7 +204,7 @@ export function EvolutionChartModal({
     },
   }
 
-  const hasData = sortedPoints.some((point) => point.value != null || point.secondaryValue != null)
+  const hasData = sortedPoints.some((point) => point.value != null || point.secondaryValue != null || point.climpValue != null)
   const formatValue = (value: number | null | undefined) => {
     if (value == null || !Number.isFinite(value)) return "--"
     return `${value.toFixed(2)}${valueSuffix}`
@@ -220,6 +241,8 @@ export function EvolutionChartModal({
                         <th className="px-3 py-3 text-right font-semibold">% dia</th>
                         <th className="px-3 py-3 text-right font-semibold">% acum. c/ zeros</th>
                         <th className="px-3 py-3 text-right font-semibold">% acum. s/ zeros</th>
+                        {hasClimp && <th className="px-3 py-3 text-right font-semibold">% CLIMP dia</th>}
+                        {hasClimp && <th className="px-3 py-3 text-right font-semibold">% CLIMP acum.</th>}
                         <th className="px-3 py-3 text-right font-semibold">Desp. dia</th>
                         <th className="px-3 py-3 text-right font-semibold">Desp. acum.</th>
                         <th className="px-3 py-3 text-right font-semibold">Nao desp.</th>
@@ -236,6 +259,8 @@ export function EvolutionChartModal({
                           <td className="px-3 py-2.5 text-right tabular-nums">{formatValue(point.dayValue)}</td>
                           <td className="px-3 py-2.5 text-right tabular-nums">{formatValue(point.value)}</td>
                           <td className="px-3 py-2.5 text-right tabular-nums">{formatValue(point.secondaryValue)}</td>
+                          {hasClimp && <td className="px-3 py-2.5 text-right tabular-nums text-amber-600 dark:text-amber-400">{formatValue(point.climpDayValue)}</td>}
+                          {hasClimp && <td className="px-3 py-2.5 text-right tabular-nums text-amber-600 dark:text-amber-400">{formatValue(point.climpValue)}</td>}
                           <td className="px-3 py-2.5 text-right tabular-nums">{point.dayCount ?? "--"}</td>
                           <td className="px-3 py-2.5 text-right tabular-nums">{point.count ?? "--"}</td>
                           <td className="px-3 py-2.5 text-right tabular-nums">{point.notDispatchedCount ?? "--"}</td>

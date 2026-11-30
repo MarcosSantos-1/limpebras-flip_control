@@ -3,6 +3,7 @@ import { config } from "./config.js";
 import { encryptPassword } from "./auth-crypto.js";
 import { APP_PAGE_KEYS, DEFAULT_USER_ALLOWED_PAGES } from "./auth-shared.js";
 import { preencherVinculosPortateisHistorico } from "./services/vincularPortateisHistorico.js";
+import { semearPortateisCco } from "./services/portateisCco.js";
 
 const { Pool } = pg;
 
@@ -618,6 +619,55 @@ export async function runMigrations() {
     await client.query("CREATE INDEX IF NOT EXISTS idx_ddmx_veiculos_setor ON ipt_ddmx_veiculos(setor)").catch(() => {});
     await client.query("CREATE INDEX IF NOT EXISTS idx_ddmx_veiculos_subtipo ON ipt_ddmx_veiculos(subtipo)").catch(() => {});
 
+    // Espelho CLIMP vindo nas planilhas DDMX (light/varrição): rota com sufixo "-AAAA".
+    // Fica fora das tabelas DDMX para não misturar com o rastreador próprio.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS ipt_climp_espelho (
+        id SERIAL PRIMARY KEY,
+        subtipo TEXT NOT NULL,
+        record_key TEXT NOT NULL,
+        rota TEXT,
+        plano TEXT,
+        setor TEXT,
+        data_referencia DATE,
+        servico TEXT,
+        raw JSONB NOT NULL,
+        source_file TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+    await client.query("CREATE UNIQUE INDEX IF NOT EXISTS ux_climp_espelho_key ON ipt_climp_espelho(subtipo, record_key)").catch(() => {});
+    await client.query("CREATE INDEX IF NOT EXISTS idx_climp_espelho_data ON ipt_climp_espelho(data_referencia)").catch(() => {});
+    await client.query("CREATE INDEX IF NOT EXISTS idx_climp_espelho_plano ON ipt_climp_espelho(plano)").catch(() => {});
+    // Linhas espelho importadas antes da separação: move das tabelas DDMX.
+    await client
+      .query(
+        `WITH mv AS (
+           DELETE FROM ipt_ddmx_varricao WHERE TRIM(raw->>'rota') ~ '-[0-9]{4}$'
+           RETURNING record_key, raw, data_referencia, servico, source_file
+         )
+         INSERT INTO ipt_climp_espelho (subtipo, record_key, rota, plano, setor, data_referencia, servico, raw, source_file)
+         SELECT 'varricao', record_key, TRIM(raw->>'rota'), UPPER(REGEXP_REPLACE(REPLACE(TRIM(raw->>'rota'), ' ', ''), '-[0-9]{4}$', '')),
+                UPPER(REGEXP_REPLACE(REPLACE(TRIM(raw->>'rota'), ' ', ''), '-[0-9]{4}$', '')), data_referencia, servico, raw, source_file
+           FROM mv
+         ON CONFLICT (subtipo, record_key) DO NOTHING`
+      )
+      .catch(() => {});
+    await client
+      .query(
+        `WITH mv AS (
+           DELETE FROM ipt_ddmx_veiculos WHERE subtipo = 'light' AND TRIM(raw->>'rota') ~ '-[0-9]{4}$'
+           RETURNING record_key, raw, data_referencia, servico, source_file
+         )
+         INSERT INTO ipt_climp_espelho (subtipo, record_key, rota, plano, setor, data_referencia, servico, raw, source_file)
+         SELECT 'light', record_key, TRIM(raw->>'rota'), UPPER(REGEXP_REPLACE(REPLACE(TRIM(raw->>'rota'), ' ', ''), '-[0-9]{4}$', '')),
+                UPPER(REGEXP_REPLACE(REPLACE(TRIM(raw->>'rota'), ' ', ''), '-[0-9]{4}$', '')), data_referencia, servico, raw, source_file
+           FROM mv
+         ON CONFLICT (subtipo, record_key) DO NOTHING`
+      )
+      .catch(() => {});
+
     await client.query(`
       CREATE TABLE IF NOT EXISTS ipt_dados_bateria (
         id                    SERIAL PRIMARY KEY,
@@ -672,6 +722,17 @@ export async function runMigrations() {
     await client.query(
       "CREATE UNIQUE INDEX IF NOT EXISTS ux_portatil_vinculos_nome ON portatil_vinculos(nome)"
     ).catch(() => {});
+    // Lista do CCO: só esses portáteis são acompanhados; o resto fica oculto.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS portatil_acompanhados (
+        nome            TEXT PRIMARY KEY,
+        turnos          TEXT,
+        subprefeituras  TEXT,
+        servicos        TEXT,
+        updated_at      TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+    await semearPortateisCco(client).catch(() => {});
     await preencherVinculosPortateisHistorico(client).catch(() => {});
 
     // Troca de bateria do portátil: identidade é o nome, não o SELIMP.

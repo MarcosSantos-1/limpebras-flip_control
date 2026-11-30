@@ -156,6 +156,8 @@ export function ServicoTab({ modulos, servicos, onSaved }: ServicoTabProps) {
                   <TableCell>
                     {atribuicao?.origem === "historico" ? (
                       <Badge variant="outline">Histórico</Badge>
+                    ) : atribuicao?.origem === "cco" ? (
+                      <Badge variant="outline">Lista CCO</Badge>
                     ) : atribuicao?.origem === "manual" ? (
                       <Badge variant="outline">Manual</Badge>
                     ) : (

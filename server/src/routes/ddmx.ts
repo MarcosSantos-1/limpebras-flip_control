@@ -3,6 +3,7 @@ import { pool } from "../db.js";
 import { getOrSet, invalidatePrefix } from "../cache.js";
 import { normalizarSetor } from "../constants/ipt.js";
 import { carregarDespachosDdmx, resumoPorServicoDdmx, serieDiariaDdmx, type DdmxDespacho } from "../services/ddmx-diario.js";
+import { carregarDespachosClimpEspelho, despachosReais, parearDespachos } from "../services/climp-espelho.js";
 import {
   avaliarTrocaDdmx,
   leiturasDiariasModulo,
@@ -141,8 +142,12 @@ async function montarModulos() {
     if (t.status === "concluida" && t.data_troca && t.data_troca < inicio && t.data_troca >= limite) inicio = t.data_troca;
   }
   const planos = [...new Set(setores.map((s) => normalizarSetor(s.setor)).filter(Boolean))];
-  const despachos = await carregarDespachosDdmx(inicio, fim, planos);
+  const [despachos, espelho] = await Promise.all([
+    carregarDespachosDdmx(inicio, fim, planos),
+    carregarDespachosClimpEspelho(inicio, fim, planos),
+  ]);
   const porPlano = leiturasPorPlano(despachos);
+  const porPlanoClimp = leiturasPorPlano(espelho);
 
   const trocasPorModulo = new Map<string, TrocaRow[]>();
   for (const t of trocas.rows) {
@@ -192,10 +197,16 @@ async function montarModulos() {
       const execs = ultimos30.map((l) => l.percentualExecucao).filter((v): v is number => v != null);
       const historico = (trocasPorModulo.get(m.ddmxCodigo) ?? []).map((t) => mapTroca(t, diarias));
       const concluidas = historico.filter((h) => h.status === "concluida");
+      const leiturasClimp = m.setores.flatMap((s) => porPlanoClimp.get(normalizarSetor(s)) ?? []);
+      const diariasClimp = semDiaEmAndamento(leiturasDiariasModulo(leiturasClimp), fim);
+      const atualClimp = diariasClimp[diariasClimp.length - 1] ?? null;
       return {
         ...m,
         leitura: atual,
         statusBateria: status,
+        /** Espelho CLIMP das mesmas rotas — null quando a rota não tem espelho (Full). */
+        leituraClimp: atualClimp,
+        statusBateriaClimp: atualClimp ? statusBateriaDdmx(atualClimp) : null,
         motivoSugerido: motivoTrocaDdmx(status),
         execucaoMedia30: execs.length ? Math.round(execs.reduce((a, b) => a + b, 0) / execs.length) : null,
         diasComLeitura30: ultimos30.length,
@@ -232,7 +243,7 @@ type TrocaInput = {
 
 export const ddmxRoutes: FastifyPluginAsync = async (fastify) => {
   /** Série diária de execução só com DDMX (snapshots por serviço / dashboard). */
-  fastify.get<{ Querystring: { inicio?: string; fim?: string; servico?: string } }>(
+  fastify.get<{ Querystring: { inicio?: string; fim?: string; servico?: string; fonte?: string } }>(
     "/ipt/ddmx/serie",
     async (request, reply) => {
       const inicio = String(request.query.inicio ?? "").trim();
@@ -241,13 +252,73 @@ export const ddmxRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.code(400).send({ detail: "inicio e fim obrigatórios (YYYY-MM-DD)." });
       }
       const servico = String(request.query.servico ?? "").trim() || undefined;
-      const despachos = await carregarDespachosDdmx(inicio, fim);
+      // fonte: ddmx (padrão) | climp (espelho) | real (maior dos dois por despacho)
+      const fonteQ = String(request.query.fonte ?? "ddmx").trim().toLowerCase();
+      const fonte = fonteQ === "climp" || fonteQ === "real" ? fonteQ : "ddmx";
+      const [ddmx, climp] = await Promise.all([
+        fonte === "climp" ? Promise.resolve([] as DdmxDespacho[]) : carregarDespachosDdmx(inicio, fim),
+        fonte === "ddmx" ? Promise.resolve([] as DdmxDespacho[]) : carregarDespachosClimpEspelho(inicio, fim),
+      ]);
+      const despachos = fonte === "ddmx" ? ddmx : fonte === "climp" ? climp : despachosReais(ddmx, climp);
       return {
         periodo: { inicio, fim },
+        fonte,
         servico: servico ?? null,
         serie: serieDiariaDdmx(despachos, servico),
         servicos: resumoPorServicoDdmx(despachos),
       };
+    },
+  );
+
+  /**
+   * Pareamento DDMX × espelho CLIMP por plano/dia. Percentual real = maior dos dois.
+   * Só light e varrição têm espelho; Full (compactadores etc.) fica fora.
+   */
+  fastify.get<{ Querystring: { inicio?: string; fim?: string; servico?: string; sub?: string } }>(
+    "/ipt/espelho/pareamento",
+    async (request, reply) => {
+      const inicio = String(request.query.inicio ?? "").trim();
+      const fim = String(request.query.fim ?? "").trim();
+      if (!ISO_DATE.test(inicio) || !ISO_DATE.test(fim) || inicio > fim) {
+        return reply.code(400).send({ detail: "inicio e fim obrigatórios (YYYY-MM-DD)." });
+      }
+      const servico = String(request.query.servico ?? "").trim();
+      const sub = String(request.query.sub ?? "").trim().toUpperCase();
+      return getOrSet(
+        `ipt_preview:espelho:${inicio}:${fim}:${servico}:${sub}`,
+        async () => {
+          const [ddmxTodos, climp] = await Promise.all([
+            carregarDespachosDdmx(inicio, fim),
+            carregarDespachosClimpEspelho(inicio, fim),
+          ]);
+          // Só planos e dias cobertos pelo espelho (exclui o Full e dias anteriores ao espelho).
+          const comEspelho = new Set(climp.map((c) => c.plano));
+          const diasEspelho = new Set(climp.map((c) => c.data));
+          const ddmx = ddmxTodos.filter((d) => comEspelho.has(d.plano) && diasEspelho.has(d.data));
+          let pareados = parearDespachos(ddmx, climp);
+          if (servico) pareados = pareados.filter((p) => p.servico === servico);
+          if (sub) pareados = pareados.filter((p) => p.subprefeitura === sub);
+          const media = (v: number[]) => (v.length ? Number((v.reduce((a, b) => a + b, 0) / v.length).toFixed(2)) : null);
+          const nums = (f: (p: (typeof pareados)[number]) => number | null) =>
+            pareados.map(f).filter((v): v is number => v != null);
+          return {
+            periodo: { inicio, fim },
+            resumo: {
+              despachos: pareados.length,
+              pareados: pareados.filter((p) => p.temDdmx && p.temClimp).length,
+              soDdmx: pareados.filter((p) => p.temDdmx && !p.temClimp).length,
+              soClimp: pareados.filter((p) => p.temClimp && !p.temDdmx).length,
+              climpMaior: pareados.filter((p) => p.fonteReal === "CLIMP" && p.ddmx != null).length,
+              ddmxMaior: pareados.filter((p) => p.fonteReal === "DDMX" && p.climp != null).length,
+              mediaDdmx: media(nums((p) => p.ddmx)),
+              mediaClimp: media(nums((p) => p.climp)),
+              mediaReal: media(nums((p) => p.real)),
+            },
+            despachos: pareados,
+          };
+        },
+        120_000,
+      );
     },
   );
 

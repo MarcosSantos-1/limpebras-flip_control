@@ -1,12 +1,13 @@
 import { FastifyPluginAsync } from "fastify";
 import { pool } from "../db.js";
+import { aplicarPortateisCco, parsePortateisCco } from "../services/portateisCco.js";
 
 const SUBS = ["CV", "JT", "MG", "ST"] as const;
 
 export interface PortatilAtribuicaoDto {
   subprefeitura: string | null;
   servico: string | null;
-  origem: "historico" | "manual";
+  origem: "historico" | "cco" | "manual";
 }
 
 interface LatestRow {
@@ -132,7 +133,7 @@ function mapAtribuicao(row: VinculoRow): PortatilAtribuicaoDto | null {
   return {
     subprefeitura,
     servico,
-    origem: row.origem === "historico" ? "historico" : "manual",
+    origem: row.origem === "historico" || row.origem === "cco" ? row.origem : "manual",
   };
 }
 
@@ -194,6 +195,15 @@ export const portateisRoutes: FastifyPluginAsync = async (fastify) => {
       `),
     ]);
 
+    const ccoRes = await pool
+      .query<{ nome: string; turnos: string | null; subprefeituras: string | null; servicos: string | null }>(
+        `SELECT nome, turnos, subprefeituras, servicos FROM portatil_acompanhados`,
+      )
+      .catch(() => ({ rows: [] as { nome: string; turnos: string | null; subprefeituras: string | null; servicos: string | null }[] }));
+    const ccoByNome = new Map(ccoRes.rows.map((r) => [r.nome.toUpperCase(), r]));
+    // Sem lista carregada, ninguém fica oculto.
+    const temLista = ccoByNome.size > 0;
+
     const nomes = latest.rows.map((row) => row.nome);
     const atribuicaoByNome = new Map<string, PortatilAtribuicaoDto | null>();
     if (nomes.length > 0) {
@@ -223,15 +233,45 @@ export const portateisRoutes: FastifyPluginAsync = async (fastify) => {
         bateriaRaw: asText(row.bateria_raw),
         atribuicao: atribuicaoByNome.get(row.nome) ?? null,
         historico: historicoByNome.get(row.nome) ?? [],
+        /** Está na lista do CCO? Fora dela = oculto no portal. */
+        acompanhado: !temLista || ccoByNome.has(row.nome.toUpperCase()),
+        cco: (() => {
+          const c = ccoByNome.get(row.nome.toUpperCase());
+          return c ? { turnos: c.turnos, subprefeituras: c.subprefeituras, servicos: c.servicos } : null;
+        })(),
       };
     });
 
     modulos.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
     return {
       modulos,
+      totalLista: ccoByNome.size,
+      naListaSemDados: [...ccoByNome.keys()].filter((n) => !latest.rows.some((r) => r.nome.toUpperCase() === n)),
       dataExportacao,
       servicos: servicos.rows.map((row) => row.servico),
     };
+  });
+
+  /** Reimporta a lista de portáteis do CCO (planilha "RELACAO PORTATEIS", aba PREFEITURA). */
+  fastify.post("/portateis/lista-cco", async (request, reply) => {
+    const data = await request.file();
+    if (!data) return reply.code(400).send({ detail: "Arquivo XLSX obrigatório" });
+    const entradas = parsePortateisCco(await data.toBuffer());
+    if (entradas.length === 0) {
+      return reply.code(400).send({ detail: "Nenhum portátil encontrado (esperado aba PREFEITURA: SERVIÇO | SUB | PORTÁTIL)." });
+    }
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const r = await aplicarPortateisCco(client, entradas);
+      await client.query("COMMIT");
+      return { ok: true, ...r };
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => {});
+      return reply.code(500).send({ detail: e instanceof Error ? e.message : "Falha ao importar lista" });
+    } finally {
+      client.release();
+    }
   });
 
   fastify.put<{ Body: { nome?: unknown; subprefeitura?: unknown; servico?: unknown } }>(

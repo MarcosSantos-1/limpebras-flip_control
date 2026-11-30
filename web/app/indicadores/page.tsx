@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { MainLayout } from "@/components/layout/main-layout";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { apiService, type AdcOverrideRecord } from "@/lib/api";
+import { apiService, type AdcOverrideRecord, type EspelhoPareamentoResponse } from "@/lib/api";
 import { descontoADC, glosaSimuladaFromTotal } from "@/lib/adc-utils";
 import { ManualIndicatorAlert } from "@/components/manual-indicator-badge";
 import { endOfMonth, format, startOfMonth } from "date-fns";
@@ -41,6 +41,8 @@ export default function IndicadoresPage() {
   const [adcOverride, setAdcOverride] = useState<AdcOverrideRecord | null>(null);
   const [periodoInicial, setPeriodoInicial] = useState(format(startOfMonth(new Date()), "yyyy-MM-dd"));
   const [periodoFinal, setPeriodoFinal] = useState(format(endOfMonth(new Date()), "yyyy-MM-dd"));
+  /** Resumo DDMX × espelho CLIMP do período (referência para o IPT). */
+  const [espelho, setEspelho] = useState<EspelhoPareamentoResponse["resumo"] | null>(null);
   const [mesFiltro, setMesFiltro] = useState(format(new Date(), "yyyy-MM"));
   const monthInputRef = useRef<HTMLInputElement>(null);
 
@@ -89,6 +91,10 @@ export default function IndicadoresPage() {
 
       setResultado(data);
       setAdcOverride(override.ativo ? override : null);
+      apiService
+        .getEspelhoPareamento(periodoInicial, periodoFinal)
+        .then((r) => setEspelho(r.despachos.length ? r.resumo : null))
+        .catch(() => setEspelho(null));
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "Erro ao calcular ADC";
       console.error("Erro ao calcular ADC:", error);
@@ -416,6 +422,16 @@ export default function IndicadoresPage() {
                         <span className="text-xs text-yellow-600 dark:text-yellow-400 ml-1 font-bold">(não informado)</span>
                       )}
                     </div>
+                    {espelho && (
+                      <div
+                        className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground"
+                        title="Execução do período (light e varrição). Real = maior entre o rastreador DDMX e o espelho CLIMP."
+                      >
+                        <span>CLIMP <b className="text-amber-600 dark:text-amber-400">{espelho.mediaClimp?.toFixed(1) ?? "--"}%</b></span>
+                        <span>DDMX <b className="text-teal-600 dark:text-teal-400">{espelho.mediaDdmx?.toFixed(1) ?? "--"}%</b></span>
+                        <span>Real <b className="text-violet-600 dark:text-violet-400">{espelho.mediaReal?.toFixed(1) ?? "--"}%</b></span>
+                      </div>
+                    )}
                   </div>
                   
                   <div className="bg-linear-to-br from-emerald-500/10 to-teal-500/10 p-5 rounded-xl border-2 border-emerald-500/20 hover:border-emerald-500/40 transition-colors shadow-sm relative overflow-hidden group">

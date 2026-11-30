@@ -138,6 +138,12 @@ function buildCronogramaPreviewFromSorted(sortedUnique: string[], todayKey: stri
 
 type Escopo = "dia_anterior" | "periodo" | "todos";
 
+function maiorEntreRastreadores(climp: number | null, ddmx: number | null): { percentual: number | null; fonte: "selimp" | "ddmx" | null } {
+  if (climp == null && ddmx == null) return { percentual: null, fonte: null };
+  if (ddmx == null || (climp != null && climp >= ddmx)) return { percentual: climp, fonte: "selimp" };
+  return { percentual: ddmx, fonte: "ddmx" };
+}
+
 export async function buildIptPreviewFromConsolidado(
   client: PoolClient,
   params: {
@@ -206,6 +212,10 @@ export async function buildIptPreviewFromConsolidado(
      FROM ipt_ddmx_veiculos
      WHERE TRUE ${ddmxNewDateFilter}
      ORDER BY setor, data_referencia`;
+
+  const climpEspelhoQuery = `SELECT plano AS setor, data_referencia, raw, servico
+     FROM ipt_climp_espelho
+     WHERE TRUE ${ddmxNewDateFilter}`;
 
   const modulosSetoresQuery = `SELECT
       sm.setor,
@@ -306,6 +316,13 @@ export async function buildIptPreviewFromConsolidado(
     ddmxVeiculosRows = (vv.rows ?? []) as DdmxRow[];
   } catch {
     // Tabelas ipt_ddmx_* ainda nao criadas (migracao pendente) — usa so ipt_imports legado
+  }
+
+  let climpEspelhoRows: DdmxRow[] = [];
+  try {
+    climpEspelhoRows = ((await client.query(climpEspelhoQuery, newDateParams)).rows ?? []) as DdmxRow[];
+  } catch {
+    /* tabela do espelho ainda não criada */
   }
 
   const ddmxRows = [...ddmxVarricaoRows, ...ddmxVeiculosRows, ...(ddmxLegacyRes.rows ?? [])] as DdmxRow[];
@@ -629,6 +646,8 @@ export async function buildIptPreviewFromConsolidado(
     nosso_count: number;
     nosso_zero_count: number;
     ddmx_linhas: LinhaExecucaoDia[];
+    /** Espelho CLIMP (rota "-AAAA" nas planilhas DDMX). Usado quando não há report SELIMP. */
+    climp_linhas: LinhaExecucaoDia[];
     consolidado_max: number | null;
     consolidado_count: number;
     despachos_selimp: number;
@@ -685,6 +704,7 @@ export async function buildIptPreviewFromConsolidado(
       nosso_count: 0,
       nosso_zero_count: 0,
       ddmx_linhas: [],
+      climp_linhas: [],
       consolidado_max: null,
       consolidado_count: 0,
       despachos_selimp: 0,
@@ -734,6 +754,26 @@ export async function buildIptPreviewFromConsolidado(
         bucket.data_estimada_alg = true;
       }
     }
+  }
+
+  // --- 1b. Espelho CLIMP → percentual_selimp (quando não há report no dia) ---
+  for (const row of climpEspelhoRows) {
+    const rawData = row.raw ?? {};
+    const planoRaw = normalizarSetor(String(rawData.rota ?? row.setor ?? "").trim());
+    if (!planoRaw) continue;
+    const plano = resolveVpCanonicalFromDdmx(planoRaw, vpCanonicalByMergeKey);
+    const dateKey = chaveDataDdmx(row.data_referencia, rawData);
+    if (!dateKey) continue;
+    if (escopo === "dia_anterior" && scopeStart && dateKey !== scopeStart) continue;
+    if (escopo === "periodo" && scopeStart && scopeEnd && (dateKey < scopeStart || dateKey > scopeEnd)) continue;
+    const planoEntry = getOrCreatePlano(plano);
+    if (!planoEntry.tipo_servico) {
+      const tipoRaw = String(rawData.tipo_de_servico ?? rawData.tipo_servico ?? row.servico ?? "").trim();
+      if (tipoRaw) planoEntry.tipo_servico = tipoRaw;
+    }
+    const bucket = ensureBucket(planoEntry, dateKey);
+    const intervalo = extrairIntervaloDdmx(rawData);
+    bucket.climp_linhas.push({ percentual: extrairPercentualDdmx(rawData), inicio: intervalo.inicio, fim: intervalo.fim });
   }
 
   // --- 2. DDMX → percentual_nosso (novas tabelas + legado, deduplicados pelo merge acima) ---
@@ -871,15 +911,21 @@ export async function buildIptPreviewFromConsolidado(
           const bucket = item.diario.get(dateKey);
           if (!bucket) return null;
           const bolha = isServicoBolha(parseSetor(item.plano)?.servico ?? item.servico_sigla);
+          const usandoEspelho = bucket.selimp_count === 0 && bucket.climp_linhas.length > 0;
+          const percentualEspelho = usandoEspelho ? percentualDoDia(bucket.climp_linhas, bolha) : null;
           const usandoConsolidado =
+            !usandoEspelho &&
             bucket.selimp_count === 0 && bucket.ddmx_linhas.length === 0 && bucket.consolidado_max != null;
-          const percentualSelimp = usandoConsolidado ? bucket.consolidado_max : bucket.selimp_max;
+          const percentualSelimp = usandoEspelho
+            ? percentualEspelho
+            : usandoConsolidado ? bucket.consolidado_max : bucket.selimp_max;
           const percentualNosso = percentualDoDia(bucket.ddmx_linhas, bolha);
-          const despachosSelimpDia = bucket.despachos_selimp + (usandoConsolidado ? bucket.consolidado_count : 0);
-          sumSelimp += bucket.selimp_sum;
-          countSelimp += bucket.selimp_count;
+          const despachosSelimpDia =
+            bucket.despachos_selimp + (usandoConsolidado ? bucket.consolidado_count : 0) + (usandoEspelho ? 1 : 0);
+          sumSelimp += bucket.selimp_sum + (percentualEspelho ?? 0);
+          countSelimp += bucket.selimp_count + (percentualEspelho != null ? 1 : 0);
           despachosSelimp += despachosSelimpDia;
-          zeroCountSelimp += bucket.selimp_zero_count;
+          zeroCountSelimp += bucket.selimp_zero_count + (percentualEspelho === 0 ? 1 : 0);
           sumNosso += bucket.nosso_sum;
           countNosso += bucket.nosso_count;
           zeroCountNosso += bucket.nosso_zero_count;
@@ -892,7 +938,10 @@ export async function buildIptPreviewFromConsolidado(
             sumDiasNosso += percentualNosso;
             countDiasNosso += 1;
           }
-          const escolha = escolherPercentualOperacional(percentualSelimp, percentualNosso, { bolha });
+          // Espelho: a CLIMP vê os dois rastreadores e vale o maior.
+          const escolha = usandoEspelho
+            ? maiorEntreRastreadores(percentualEspelho, percentualNosso)
+            : escolherPercentualOperacional(percentualSelimp, percentualNosso, { bolha });
           if (escolha.percentual != null && escolha.fonte) {
             const amostra = {
               sum: escolha.percentual,
@@ -907,7 +956,7 @@ export async function buildIptPreviewFromConsolidado(
             );
             if (escolha.fonte === "selimp") {
               countOperacionalSelimp += 1;
-              linhasFonte += usandoConsolidado ? bucket.consolidado_count : bucket.selimp_count;
+              linhasFonte += usandoEspelho ? bucket.climp_linhas.length : usandoConsolidado ? bucket.consolidado_count : bucket.selimp_count;
             } else {
               countOperacionalDdmx += 1;
               linhasFonte += bucket.ddmx_linhas.length;

@@ -27,6 +27,7 @@ import { SACsBySubChart, type SACsBySubDatum } from "@/components/sacs-by-sub-ch
 import { CNCsBySubChart, type CNCsBySubDatum } from "@/components/cncs-by-sub-chart";
 import { SACsOverdueBySubChart, type SACOverdueBySubDatum } from "@/components/sacs-overdue-by-sub-chart";
 import { IptDdmxCharts } from "@/components/ipt-ddmx-charts";
+import { IptEspelhoClimp } from "@/components/ipt-espelho-climp";
 import { SUBPREFEITURAS } from "@/constants/sacs";
 import { useDashboardData } from "@/lib/use-dashboard-data";
 import { LayoutDashboard } from "lucide-react";
@@ -699,6 +700,12 @@ function DashboardContent() {
           onPrevMonth={handlePrevMonth}
           onNextMonth={handleNextMonth}
           disableNextMonth={disableNextMonth}
+        />
+
+        <IptEspelhoClimp
+          inicio={format(periodStart, "yyyy-MM-dd")}
+          fim={format(periodEnd, "yyyy-MM-dd")}
+          monthLabel={monthLabel}
         />
 
         <div className="grid grid-cols-1 gap-4">
