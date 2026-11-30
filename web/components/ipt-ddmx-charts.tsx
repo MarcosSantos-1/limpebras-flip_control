@@ -205,8 +205,8 @@ export function IptDdmxCharts({ inicio, fim, monthLabel, onPrevMonth, onNextMont
   )
 
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
-      <Card className="h-full transition-shadow duration-200 hover:shadow-md xl:col-span-3">
+    <div className="grid grid-cols-1 gap-4">
+      <Card className="h-full transition-shadow duration-200 hover:shadow-md">
         <CardHeader className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <CardTitle className="text-lg font-semibold text-violet-600 dark:text-violet-400">IPT — Execução diária (DDMX)</CardTitle>
@@ -236,7 +236,7 @@ export function IptDdmxCharts({ inicio, fim, monthLabel, onPrevMonth, onNextMont
             : vazio
               ? placeholder("Ainda não há despachos DDMX neste período.")
               : (
-                <div className="h-72">
+                <div className="h-80">
                   {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
                   <Chart type="bar" data={evolucaoData as any} options={evolucaoOptions as any} />
                 </div>
@@ -244,7 +244,7 @@ export function IptDdmxCharts({ inicio, fim, monthLabel, onPrevMonth, onNextMont
         </CardContent>
       </Card>
 
-      <Card className="h-full transition-shadow duration-200 hover:shadow-md xl:col-span-2">
+      <Card className="h-full transition-shadow duration-200 hover:shadow-md">
         <CardHeader className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <CardTitle className="text-lg font-semibold text-emerald-600">IPT por serviço (DDMX)</CardTitle>

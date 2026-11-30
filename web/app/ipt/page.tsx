@@ -2537,11 +2537,19 @@ export default function IPTPage() {
                     </div>
                     {(() => {
                       const cd = climpDdmxPorServico.get(item.tipo_servico || "Não informado")
-                      if (!cd || (cd.climp == null && cd.ddmx == null)) return null
+                      // Só serviços com percentual CLIMP (report ou espelho) no período apurado.
+                      if (!cd || cd.climp == null) return null
                       return (
-                        <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
-                          <span className="font-medium text-amber-600 dark:text-amber-400">CLIMP {pct(cd.climp)}</span>
-                          <span className="font-medium text-sky-600 dark:text-sky-400">DDMX {pct(cd.ddmx)}</span>
+                        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-xs">
+                          <span className="text-muted-foreground">Média no período</span>
+                          <span className="flex items-center gap-3 tabular-nums">
+                            <span>
+                              CLIMP <b className="text-sm text-amber-600 dark:text-amber-400">{pct(cd.climp)}</b>
+                            </span>
+                            <span>
+                              DDMX <b className="text-sm text-teal-600 dark:text-teal-400">{pct(cd.ddmx)}</b>
+                            </span>
+                          </span>
                         </div>
                       )
                     })()}

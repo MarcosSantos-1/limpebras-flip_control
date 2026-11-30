@@ -10,16 +10,18 @@ import {
   LinearScale,
   LineElement,
   PointElement,
+  BarElement,
   Tooltip,
   Legend,
   type ChartOptions,
 } from "chart.js"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { apiService, type EspelhoPareamentoResponse } from "@/lib/api"
+import { apiService, type DdmxResumoServico, type EspelhoPareamentoResponse } from "@/lib/api"
 
 const Line = dynamic(() => import("react-chartjs-2").then((mod) => mod.Line), { ssr: false })
+const Bar = dynamic(() => import("react-chartjs-2").then((mod) => mod.Bar), { ssr: false })
 
-ChartJS.register(CategoryScale, LinearScale, LineElement, PointElement, Tooltip, Legend)
+ChartJS.register(CategoryScale, LinearScale, LineElement, PointElement, BarElement, Tooltip, Legend)
 
 interface Props {
   inicio: string
@@ -31,12 +33,17 @@ const pct = (v: number | null | undefined) => (v == null ? "—" : `${v.toFixed(
 const media = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : null)
 
 /**
- * Resumo do Dashboard: média diária DDMX × CLIMP (espelho) × real (maior dos dois).
- * O detalhe por despacho fica no IPT Geral (Base de dados).
+ * Resumo do Dashboard: média diária DDMX × CLIMP (espelho) e, no fim, a média
+ * por serviço de cada rastreador no período. O detalhe fica no IPT Geral.
  */
 export function IptEspelhoClimp({ inicio, fim, monthLabel }: Props) {
   const chave = `${inicio}|${fim}`
   const [resp, setResp] = useState<{ chave: string; data: EspelhoPareamentoResponse | null } | null>(null)
+  const [porServico, setPorServico] = useState<{
+    chave: string
+    ddmx: DdmxResumoServico[]
+    climp: DdmxResumoServico[]
+  } | null>(null)
   const loading = resp?.chave !== chave
   const data = loading ? null : resp?.data ?? null
   const { resolvedTheme } = useTheme()
@@ -47,18 +54,24 @@ export function IptEspelhoClimp({ inicio, fim, monthLabel }: Props) {
       .getEspelhoPareamento(inicio, fim)
       .then((r) => !cancel && setResp({ chave, data: r }))
       .catch(() => !cancel && setResp({ chave, data: null }))
+    // Média por serviço no período, cada rastreador por conta própria.
+    Promise.all([
+      apiService.getDdmxSerie(inicio, fim, undefined, "ddmx"),
+      apiService.getDdmxSerie(inicio, fim, undefined, "climp"),
+    ])
+      .then(([d, c]) => !cancel && setPorServico({ chave, ddmx: d.servicos ?? [], climp: c.servicos ?? [] }))
+      .catch(() => !cancel && setPorServico({ chave, ddmx: [], climp: [] }))
     return () => {
       cancel = true
     }
   }, [inicio, fim, chave])
 
   const porDia = useMemo(() => {
-    const map = new Map<string, { d: number[]; c: number[]; r: number[] }>()
+    const map = new Map<string, { d: number[]; c: number[] }>()
     for (const p of data?.despachos ?? []) {
-      const cur = map.get(p.data) ?? { d: [], c: [], r: [] }
+      const cur = map.get(p.data) ?? { d: [], c: [] }
       if (p.ddmx != null) cur.d.push(p.ddmx)
       if (p.climp != null) cur.c.push(p.climp)
-      if (p.real != null) cur.r.push(p.real)
       map.set(p.data, cur)
     }
     return [...map.entries()].sort(([a], [b]) => a.localeCompare(b))
@@ -82,9 +95,8 @@ export function IptEspelhoClimp({ inicio, fim, monthLabel }: Props) {
   const chartData = {
     labels: porDia.map(([d]) => `${d.slice(8, 10)}/${d.slice(5, 7)}`),
     datasets: [
-      linha("Real (maior)", porDia.map(([, v]) => media(v.r)), "rgb(139, 92, 246)"),
-      linha("CLIMP", porDia.map(([, v]) => media(v.c)), "rgb(245, 158, 11)", [4, 4]),
-      linha("DDMX", porDia.map(([, v]) => media(v.d)), "rgb(20, 184, 166)", [4, 4]),
+      linha("CLIMP", porDia.map(([, v]) => media(v.c)), "rgb(245, 158, 11)"),
+      linha("DDMX", porDia.map(([, v]) => media(v.d)), "rgb(20, 184, 166)"),
     ],
   }
   const options: ChartOptions<"line"> = {
@@ -109,6 +121,46 @@ export function IptEspelhoClimp({ inicio, fim, monthLabel }: Props) {
     },
   }
 
+  // Serviços com espelho CLIMP: média do período de cada rastreador.
+  const servicosCmp = (() => {
+    if (!porServico || porServico.chave !== chave) return []
+    const ddmxPor = new Map(porServico.ddmx.map((s) => [s.servico, s.percentual]))
+    return porServico.climp
+      .filter((s) => s.percentual != null)
+      .map((s) => ({ servico: s.servico, climp: s.percentual, ddmx: ddmxPor.get(s.servico) ?? null }))
+      .sort((a, b) => (a.climp ?? 0) - (b.climp ?? 0))
+  })()
+  const mediaGeralClimp = media(servicosCmp.map((s) => s.climp).filter((v): v is number => v != null))
+  const mediaGeralDdmx = media(servicosCmp.map((s) => s.ddmx).filter((v): v is number => v != null))
+  const barData = {
+    labels: servicosCmp.map((s) => s.servico),
+    datasets: [
+      { label: "CLIMP", data: servicosCmp.map((s) => s.climp), backgroundColor: "rgba(245, 158, 11, 0.75)", borderRadius: 4 },
+      { label: "DDMX", data: servicosCmp.map((s) => s.ddmx), backgroundColor: "rgba(20, 184, 166, 0.65)", borderRadius: 4 },
+    ],
+  }
+  const barOptions: ChartOptions<"bar"> = {
+    indexAxis: "y",
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {
+      legend: { position: "top", labels: { color: tickColor, boxWidth: 12 } },
+      tooltip: {
+        backgroundColor: isDark ? "rgba(0,0,0,0.85)" : "rgba(255,255,255,0.95)",
+        titleColor: tickColor,
+        bodyColor: tickColor,
+        borderColor: gridColor,
+        borderWidth: 1,
+        padding: 10,
+        callbacks: { label: (ctx) => `${ctx.dataset.label}: ${pct(ctx.parsed.x as number | null)}` },
+      },
+    },
+    scales: {
+      x: { min: 0, max: 100, grid: { color: gridColor }, ticks: { color: tickColor, callback: (v) => `${v}%` } },
+      y: { grid: { display: false }, ticks: { color: tickColor, font: { size: 11 } } },
+    },
+  }
+
   return (
     <Card className="h-full transition-shadow duration-200 hover:shadow-md">
       <CardHeader className="space-y-3">
@@ -121,13 +173,10 @@ export function IptEspelhoClimp({ inicio, fim, monthLabel }: Props) {
           </Link>
         </div>
         <CardDescription>
-          {monthLabel} · média diária por despacho. Real = maior dos dois rastreadores (light e varrição).
+          {monthLabel} · média diária por despacho dos dois rastreadores (light e varrição).
         </CardDescription>
         {r && (
           <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
-            <span>
-              Real: <span className="font-semibold text-violet-600 dark:text-violet-400">{pct(r.mediaReal)}</span>
-            </span>
             <span>
               CLIMP: <span className="font-semibold text-amber-600 dark:text-amber-400">{pct(r.mediaClimp)}</span>
             </span>
@@ -151,6 +200,24 @@ export function IptEspelhoClimp({ inicio, fim, monthLabel }: Props) {
         ) : (
           <div className="h-56">
             <Line data={chartData} options={options} />
+          </div>
+        )}
+        {servicosCmp.length > 0 && (
+          <div className="mt-6 border-t pt-4">
+            <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+              <p className="text-sm font-semibold">Média por serviço no período</p>
+              <p className="text-sm text-muted-foreground">
+                Média geral dos serviços: CLIMP{" "}
+                <span className="font-semibold text-amber-600 dark:text-amber-400">{pct(mediaGeralClimp)}</span> · DDMX{" "}
+                <span className="font-semibold text-teal-600 dark:text-teal-400">{pct(mediaGeralDdmx)}</span>
+              </p>
+            </div>
+            <p className="mb-3 text-xs text-muted-foreground">
+              Cada rastreador no período todo; o espelho CLIMP só começou no meio do mês, então a comparação mostra a discrepância, não um empate justo.
+            </p>
+            <div style={{ height: Math.max(220, servicosCmp.length * 44) }}>
+              <Bar data={barData} options={barOptions} />
+            </div>
           </div>
         )}
       </CardContent>
