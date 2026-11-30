@@ -54,6 +54,7 @@ import { buildDespachosResponse, colarDespachos, despacharManual } from "../serv
 import { percentDisplayToDecimal } from "../services/parseRelatorioConsolidado.js";
 import { formatDataInstalacaoBr } from "../services/formatDataInstalacaoBr.js";
 import { todayKeyBrt } from "../services/sac-derive.js";
+import { carregarDespachosClimpEspelho } from "../services/climp-espelho.js";
 
 /** Ordens SELIMP a partir das planilhas consolidadas (prioridade sobre Report oficial). */
 async function fetchOrdensConsolidadoNoPeriodo(
@@ -2322,11 +2323,30 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
         >();
         // Bateria diária por módulo (últimos ~35 dias) — usado no accordion (bateria por dia da execução).
         const bateriaPorDiaMap = new Map<string, { data: string; percentual: number | null; desatualizada: boolean }[]>();
+        // Execução vista pela CLIMP (espelho nas planilhas DDMX light/varrição) — base da hibernação.
+        // Planos sem espelho (Full: compactadores, feiras) seguem com o DDMX.
+        const climpExecPorPlano = new Map<string, ExecDia[]>();
         let evolucaoProdutividade: { data: string; produtividade: number }[] = [];
         // Execução do mês por tipo de serviço × sub (DDMX como base) — gráfico "Produtividade dos Setores".
         let execucaoPorServicoSub: { servico: string; sub: string; execucao: number }[] = [];
 
         await Promise.all([
+          (async () => {
+            try {
+              const fimClimp = todayKeyBrt();
+              const d = new Date(`${fimClimp}T12:00:00Z`);
+              d.setUTCDate(d.getUTCDate() - PERIODO_DIAS);
+              const despachos = await carregarDespachosClimpEspelho(d.toISOString().slice(0, 10), fimClimp);
+              for (const desp of despachos) {
+                const list = climpExecPorPlano.get(desp.plano) ?? [];
+                list.push({ data: desp.data, percentual: desp.percentual, fonte: "selimp" });
+                climpExecPorPlano.set(desp.plano, list);
+              }
+              for (const list of climpExecPorPlano.values()) list.sort((a, b) => b.data.localeCompare(a.data));
+            } catch {
+              /* espelho opcional */
+            }
+          })(),
           // % SELIMP por setor (ipt_report_linhas, encerrados, últimos 60 dias) — só entra no dia sem DDMX
           (async () => {
             try {
@@ -2652,6 +2672,7 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
             const key = registerVpCanonicalFromSelimp(normalizarSetor(setorStr), vpExecucao);
             const execucao = execMap.get(key);
             const execucoes = key ? execHistoryMap.get(key) ?? [] : [];
+            const execClimp = climpExecPorPlano.get(normalizarSetor(setorStr)) ?? (key ? climpExecPorPlano.get(key) : undefined);
             const km = kmMap.get(key);
             const praca = pracaMap.get(key);
             return {
@@ -2661,6 +2682,9 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
               praca: praca ?? null,
               execucao: execucao != null ? execucao : null,
               execucoes,
+              /** Base da hibernação: CLIMP (espelho) quando o plano tem espelho; senão DDMX (Full). */
+              execucoesHibernacao: execClimp ?? execucoes,
+              fonteHibernacao: execClimp ? ("CLIMP" as const) : ("DDMX" as const),
             };
           });
           const execVals = setoresDias

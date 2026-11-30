@@ -250,6 +250,9 @@ interface ModuleSetorDia {
   praca?: string | null;
   execucao?: number | null;
   execucoes?: ExecucaoSelimpDia[];
+  /** Base da hibernação: espelho CLIMP quando o plano tem; senão DDMX (Full). */
+  execucoesHibernacao?: ExecucaoSelimpDia[];
+  fonteHibernacao?: "CLIMP" | "DDMX";
 }
 
 interface ApiResponse {
@@ -1070,17 +1073,29 @@ function execDatesDesc(m: ModuleData): string[] {
   return Array.from(set).sort((a, b) => b.localeCompare(a));
 }
 
+/** Datas de despacho para a hibernação: espelho CLIMP nos planos que têm; DDMX no Full. */
+function hibernacaoDatesDesc(m: ModuleData): string[] {
+  const set = new Set<string>();
+  for (const sd of setoresDiasOf(m)) {
+    for (const e of sd.execucoesHibernacao ?? sd.execucoes ?? []) {
+      if (e.data) set.add(e.data.slice(0, 10));
+    }
+  }
+  return Array.from(set).sort((a, b) => b.localeCompare(a));
+}
+
 /**
  * Módulo "hibernando": offline agora (DESATUALIZADA), frequência bissemanal/alternada,
  * fora de manutenção (exceto EM_ANALISE) e que volta a comunicar nos dias de frequência —
  * online em ≥2 das 3 últimas datas de despacho, com a mais recente obrigatoriamente online.
+ * As datas de despacho vêm só da CLIMP (espelho); o Full, sem espelho, usa o DDMX.
  */
 function isHibernando(m: ModuleData, manutStatus: ManutencaoModuloStatus | null): boolean {
   if (m.statusBateria !== "DESATUALIZADA") return false;
   const classes = setoresDiasOf(m).map((sd) => freqClasseFromSetor(sd.setor));
   if (!classes.some((c) => c === "alternado" || c === "bissemanal")) return false;
   if (isTrocaBlockedManutStatus(manutStatus)) return false;
-  const datas = execDatesDesc(m).slice(0, 3);
+  const datas = hibernacaoDatesDesc(m).slice(0, 3);
   if (datas.length < 3) return false;
   const online = datas.map((d) => bateriaDoDia(m, d)?.desatualizada === false);
   return online[0] === true && online.filter(Boolean).length >= 2;
