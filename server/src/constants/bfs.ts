@@ -17,8 +17,8 @@ export const BFS_NAO_DEMANDANTES: string[] = [
 ];
 
 /**
- * Serviços BFS ESCALONADOS — somente estes entram no cálculo do IF (lista SELIMP, dez/2026).
- * Qualquer outro serviço (ex.: entulho, Ecopontos, Pontos Viciados, praças, bueiros) fica fora.
+ * Serviços BFS ESCALONADOS — somente estes entram no cálculo do IF (lista SELIMP, dez/2026: 10 serviços).
+ * Qualquer outro serviço (ex.: entulho, Ecopontos, PEV, Pontos Viciados) fica fora.
  * Comparação por ILIKE sobre TRIM(tipo_servico): nome exato, sem curingas.
  */
 export const BFS_IF_INCLUSAO_SQL: string[] = [
@@ -29,6 +29,9 @@ export const BFS_IF_INCLUSAO_SQL: string[] = [
   "Limpeza e conservação de monumentos públicos",
   "Varrição de pós feiras livres e Lavagem e desinfecção de vias e logradouros públicos pós feiras livres",
   "Varrição manual de vias e logradouros públicos",
+  "Equipe para varrição de praças",
+  "Limpeza e desobstrução de bueiros, bocas de lobo e bocas de leão",
+  "Varrição mecanizada de vias e logradouros públicos",
 ];
 
 /**
