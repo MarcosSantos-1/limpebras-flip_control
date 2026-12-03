@@ -30,7 +30,7 @@ import { refreshModuloSelimp } from "../services/refreshModuloSelimp.js";
 import { requirePageAccess } from "../auth.js";
 import { pontuacaoIA, pontuacaoIRD, pontuacaoIFFromPercentual, pontuacaoIPT } from "../services/indicadores.js";
 import { calcularCenariosIPT } from "../services/ipt-pf-algoritmo.js";
-import { BFS_IF_EXCLUSAO_SQL, sqlBfsFiscalNaoEhSelimp } from "../constants/bfs.js";
+import { BFS_IF_INCLUSAO_SQL, sqlBfsFiscalNaoEhSelimp } from "../constants/bfs.js";
 import { SUB_SIGLAS, regionalToSigla } from "../constants/regionais.js";
 
 function ensureIptRestrictedUploadAccess(
@@ -827,7 +827,7 @@ async function snapshotIndicadoresFromDb(
   }
 
   if (opts.includeIf) {
-    const ifExcludeSql = BFS_IF_EXCLUSAO_SQL.map((_, i) => `tipo_servico NOT ILIKE $${4 + i}`).join(" AND ");
+    const ifExcludeSql = "(" + BFS_IF_INCLUSAO_SQL.map((_, i) => `TRIM(tipo_servico) ILIKE $${4 + i}`).join(" OR ") + ")";
     const ifFiscalSql = sqlBfsFiscalNaoEhSelimp();
     const ifByRegional = await client.query(
       `SELECT regional,
@@ -839,7 +839,7 @@ async function snapshotIndicadoresFromDb(
          AND ${ifExcludeSql}
          AND ${ifFiscalSql}
        GROUP BY regional`,
-      [opts.periodoInicial, opts.periodoFinal, opts.sourceFile, ...BFS_IF_EXCLUSAO_SQL]
+      [opts.periodoInicial, opts.periodoFinal, opts.sourceFile, ...BFS_IF_INCLUSAO_SQL]
     );
     const bySigla: Record<string, { total: number; sem_irregularidade: number }> = {};
     for (const sigla of SUB_SIGLAS) bySigla[sigla] = { total: 0, sem_irregularidade: 0 };

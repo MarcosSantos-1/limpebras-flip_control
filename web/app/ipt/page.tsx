@@ -1412,6 +1412,43 @@ export default function IPTPage() {
     return out;
   }, [iptPreviewCards]);
 
+  /**
+   * CLIMP no mês: médias simples por serviço (c/ e s/ zeros, cada serviço ponderado por despacho)
+   * e percentual bruto = todos os despachos CLIMP do mês juntos, sem separar por serviço.
+   */
+  const climpResumoServicos = useMemo(() => {
+    const acc = new Map<string, { s: number; n: number; sz: number; nz: number }>();
+    let brutoS = 0;
+    let brutoN = 0;
+    for (const row of iptPreviewCards?.comparativo?.itens ?? []) {
+      const d = row.despachos_selimp ?? 0;
+      const p = row.percentual_selimp;
+      if (p == null || !Number.isFinite(p) || d <= 0) continue;
+      const k = row.tipo_servico || "Não informado";
+      const cur = acc.get(k) ?? { s: 0, n: 0, sz: 0, nz: 0 };
+      cur.s += p * d;
+      cur.n += d;
+      if (p > 0) {
+        cur.sz += p * d;
+        cur.nz += d;
+      }
+      acc.set(k, cur);
+      brutoS += p * d;
+      brutoN += d;
+    }
+    const com = [...acc.values()].filter((v) => v.n > 0).map((v) => v.s / v.n);
+    const sem = [...acc.values()].filter((v) => v.nz > 0).map((v) => v.sz / v.nz);
+    const media = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+    return {
+      comZerados: media(com),
+      semZerados: media(sem),
+      totalComZerados: com.length,
+      totalSemZerados: sem.length,
+      bruto: brutoN ? brutoS / brutoN : null,
+      despachos: brutoN,
+    };
+  }, [iptPreviewCards]);
+
   const topServicos = useMemo(() => {
     const list = [...(iptPreviewCards?.servicos ?? [])];
     list.sort((a, b) => (b.media_execucao ?? -1) - (a.media_execucao ?? -1));
@@ -1936,23 +1973,17 @@ export default function IPTPage() {
                         </svg>
                       )}
                     </div>
-                    <div className="rounded-xl bg-cyan-500/10 p-3 shadow transition-all hover:-translate-y-0.5 hover:shadow-lg">
-                      <p className="text-xs text-muted-foreground">Tendência (média diária)</p>
-                      <p className="pt-1 text-xl font-bold tabular-nums text-cyan-700 dark:text-cyan-300">
-                        {pct(ddmxResumo.tendencia7)}
-                        {ddmxResumo.tendencia7 != null && ddmxResumo.tendenciaAnt7 != null && (
-                          <span
-                            className={cn(
-                              "ml-2 text-xs font-semibold",
-                              ddmxResumo.tendencia7 >= ddmxResumo.tendenciaAnt7 ? "text-emerald-600" : "text-rose-600",
-                            )}
-                          >
-                            {ddmxResumo.tendencia7 >= ddmxResumo.tendenciaAnt7 ? "▲" : "▼"}{" "}
-                            {Math.abs(ddmxResumo.tendencia7 - ddmxResumo.tendenciaAnt7).toFixed(1)} p.p.
-                          </span>
-                        )}
+                    <div
+                      className="rounded-xl bg-orange-500/10 p-3 shadow transition-all hover:-translate-y-0.5 hover:shadow-lg"
+                      title="Percentual bruto CLIMP: soma de todos os despachos do mês (espelho/report), de todos os serviços, ponderada por despacho — sem média por serviço."
+                    >
+                      <p className="text-xs text-muted-foreground">CLIMP bruto do mês</p>
+                      <p className="pt-1 text-xl font-bold tabular-nums text-orange-600 dark:text-orange-400">
+                        {pct(climpResumoServicos.bruto)}
                       </p>
-                      <p className="mt-0.5 text-[10px] text-muted-foreground">Últimos 7 dias com despacho vs. 7 anteriores</p>
+                      <p className="mt-0.5 text-[10px] text-muted-foreground">
+                        Todos os serviços · {climpResumoServicos.despachos} despachos
+                      </p>
                     </div>
                   </div>
                   <div className="md:col-span-2 grid grid-cols-2 gap-4">
@@ -2566,6 +2597,14 @@ export default function IPTPage() {
                         title={`Média simples dos percentuais com zerados dos ${mediaServicosAtivos.totalComZerados} serviços exibidos.`}
                       >
                         {pct(mediaServicosAtivos.comZerados)}
+                        {climpResumoServicos.comZerados != null && (
+                          <span
+                            className="ml-2 text-base font-semibold text-orange-500 dark:text-orange-400"
+                            title={`CLIMP: média simples dos ${climpResumoServicos.totalComZerados} serviços (com zerados), cada serviço ponderado pelos despachos do espelho/report.`}
+                          >
+                            CLIMP {pct(climpResumoServicos.comZerados)}
+                          </span>
+                        )}
                       </p>
                     </div>
                     <div>
@@ -2577,6 +2616,14 @@ export default function IPTPage() {
                         title={`Média simples dos percentuais sem zerados dos ${mediaServicosAtivos.totalSemZerados} serviços exibidos.`}
                       >
                         {pct(mediaServicosAtivos.semZerados)}
+                        {climpResumoServicos.semZerados != null && (
+                          <span
+                            className="ml-2 text-base font-semibold text-orange-500 dark:text-orange-400"
+                            title={`CLIMP: média simples dos ${climpResumoServicos.totalSemZerados} serviços, ignorando despachos com 0%.`}
+                          >
+                            CLIMP {pct(climpResumoServicos.semZerados)}
+                          </span>
+                        )}
                       </p>
                     </div>
                   </div>

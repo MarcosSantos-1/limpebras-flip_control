@@ -1,5 +1,5 @@
 import { pool } from "../db.js";
-import { BFS_IF_EXCLUSAO_SQL, sqlBfsFiscalNaoEhSelimp } from "../constants/bfs.js";
+import { BFS_IF_INCLUSAO_SQL, sqlBfsFiscalNaoEhSelimp } from "../constants/bfs.js";
 import { SUB_SIGLAS, regionalToSigla } from "../constants/regionais.js";
 
 /** Sub sem BFS não possui percentual apurado e fica zerada na memória de cálculo. */
@@ -34,7 +34,7 @@ export async function computeIfEstimadoAdc(params: {
   total_sem_irregularidade: number;
 }> {
   const { periodo_inicial: inicio, periodo_final: fim, subprefeitura } = params;
-  const ifExcludeSql = BFS_IF_EXCLUSAO_SQL.map((_, i) => `tipo_servico NOT ILIKE $${3 + i}`).join(" AND ");
+  const ifExcludeSql = "(" + BFS_IF_INCLUSAO_SQL.map((_, i) => `TRIM(tipo_servico) ILIKE $${3 + i}`).join(" OR ") + ")";
   const ifFiscalSql = sqlBfsFiscalNaoEhSelimp();
   const sub = subprefeitura && subprefeitura !== "todas" ? subprefeitura : null;
 
@@ -46,9 +46,9 @@ export async function computeIfEstimadoAdc(params: {
      WHERE data_fiscalizacao >= $1::date AND data_fiscalizacao < ($2::date + interval '1 day')
        AND ${ifExcludeSql}
        AND ${ifFiscalSql}
-       ${sub ? `AND regional = $${3 + BFS_IF_EXCLUSAO_SQL.length}` : ""}
+       ${sub ? `AND regional = $${3 + BFS_IF_INCLUSAO_SQL.length}` : ""}
      GROUP BY regional`,
-    sub ? [inicio, fim, ...BFS_IF_EXCLUSAO_SQL, sub] : [inicio, fim, ...BFS_IF_EXCLUSAO_SQL]
+    sub ? [inicio, fim, ...BFS_IF_INCLUSAO_SQL, sub] : [inicio, fim, ...BFS_IF_INCLUSAO_SQL]
   );
 
   if (sub) {

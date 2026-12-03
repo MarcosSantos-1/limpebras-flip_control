@@ -12,7 +12,7 @@ import {
 } from "../services/indicadores.js";
 import { calcularCenariosIPT, calcularPFComDetalhes, type IptCenarios, type PfDetalhes } from "../services/ipt-pf-algoritmo.js";
 import { montarRespostaConservador, type Linha as IptLinhaConservador } from "../services/ipt-conservador.js";
-import { BFS_IF_EXCLUSAO_SQL, sqlBfsFiscalNaoEhSelimp } from "../constants/bfs.js";
+import { BFS_IF_INCLUSAO_SQL, sqlBfsFiscalNaoEhSelimp } from "../constants/bfs.js";
 import { SUB_SIGLAS, DOMICILIOS_POR_REGIONAL, regionalToSigla } from "../constants/regionais.js";
 import { calcularMediaIfPorSubprefeitura, calcularPercentualIfSub } from "../services/ifBfs.js";
 import {
@@ -965,8 +965,8 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
       const irdReclamacoes = Number(irdCount.rows[0]?.total ?? 0);
       const ird = pontuacaoIRD(irdReclamacoes);
 
-      // IF: todos BFS no período EXCETO os 3 serviços excluídos; exclui fiscais SELIMP (coluna Fiscal "SELIMP -...")
-      const ifExcludeSql = BFS_IF_EXCLUSAO_SQL.map((_, i) => `tipo_servico NOT ILIKE $${3 + i}`).join(" AND ");
+      // IF: só BFS dos serviços escalonados (BFS_IF_INCLUSAO_SQL); exclui fiscais SELIMP (coluna Fiscal "SELIMP -...")
+      const ifExcludeSql = "(" + BFS_IF_INCLUSAO_SQL.map((_, i) => `TRIM(tipo_servico) ILIKE $${3 + i}`).join(" OR ") + ")";
       const ifFiscalSql = sqlBfsFiscalNaoEhSelimp();
       const ifByRegional = await client.query(
         `SELECT regional,
@@ -977,7 +977,7 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
            AND ${ifExcludeSql}
            AND ${ifFiscalSql}
          GROUP BY regional`,
-        [inicio, fim, ...BFS_IF_EXCLUSAO_SQL]
+        [inicio, fim, ...BFS_IF_INCLUSAO_SQL]
       );
       const bySigla: Record<string, { total: number; sem_irregularidade: number }> = {};
       for (const sigla of SUB_SIGLAS) bySigla[sigla] = { total: 0, sem_irregularidade: 0 };
@@ -1090,8 +1090,8 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
       );
       const ird = pontuacaoIRD(Number(irdCount.rows[0]?.total ?? 0));
 
-      // IF: todos BFS no período EXCETO os 3 serviços excluídos; exclui fiscais SELIMP (coluna Fiscal "SELIMP -...")
-      const ifExcludeSql = BFS_IF_EXCLUSAO_SQL.map((_, i) => `tipo_servico NOT ILIKE $${3 + i}`).join(" AND ");
+      // IF: só BFS dos serviços escalonados (BFS_IF_INCLUSAO_SQL); exclui fiscais SELIMP (coluna Fiscal "SELIMP -...")
+      const ifExcludeSql = "(" + BFS_IF_INCLUSAO_SQL.map((_, i) => `TRIM(tipo_servico) ILIKE $${3 + i}`).join(" OR ") + ")";
       const ifFiscalSql = sqlBfsFiscalNaoEhSelimp();
       const ifByRegional = await client.query(
         `SELECT regional, COUNT(*) AS total,
@@ -1100,7 +1100,7 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
            AND ${ifExcludeSql}
            AND ${ifFiscalSql}
          GROUP BY regional`,
-        [inicio, fim, ...BFS_IF_EXCLUSAO_SQL]
+        [inicio, fim, ...BFS_IF_INCLUSAO_SQL]
       );
       const bySigla: Record<string, { total: number; sem_irregularidade: number }> = {};
       for (const sigla of SUB_SIGLAS) bySigla[sigla] = { total: 0, sem_irregularidade: 0 };
@@ -1238,8 +1238,8 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
         ird_valor: (DOMICILIOS_POR_REGIONAL[sigla] ?? 0) > 0 ? ((irdPorRegional[sigla] ?? 0) / (DOMICILIOS_POR_REGIONAL[sigla] ?? 1)) * 1000 : 0,
       }));
 
-      // IF: todos BFS no período EXCETO os 3 serviços excluídos; exclui fiscais SELIMP (coluna Fiscal "SELIMP -...")
-      const ifExcludeSql = BFS_IF_EXCLUSAO_SQL.map((_, i) => `tipo_servico NOT ILIKE $${3 + i}`).join(" AND ");
+      // IF: só BFS dos serviços escalonados (BFS_IF_INCLUSAO_SQL); exclui fiscais SELIMP (coluna Fiscal "SELIMP -...")
+      const ifExcludeSql = "(" + BFS_IF_INCLUSAO_SQL.map((_, i) => `TRIM(tipo_servico) ILIKE $${3 + i}`).join(" OR ") + ")";
       const ifFiscalSql = sqlBfsFiscalNaoEhSelimp();
       const ifByRegional = await client.query(
         `SELECT regional,
@@ -1250,7 +1250,7 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
            AND ${ifExcludeSql}
            AND ${ifFiscalSql}
          GROUP BY regional`,
-        [inicio, fim, ...BFS_IF_EXCLUSAO_SQL]
+        [inicio, fim, ...BFS_IF_INCLUSAO_SQL]
       );
       const ifBySigla: Record<string, { total: number; sem_irregularidade: number }> = {};
       for (const sigla of SUB_SIGLAS) ifBySigla[sigla] = { total: 0, sem_irregularidade: 0 };
@@ -1412,17 +1412,12 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
         total_sem_irregularidade: semIrreg,
         total_com_irregularidade: totalBfs - semIrreg,
         status_referencia: "Sem Irregularidades",
-        servicos_excluidos: [
-          "Coleta e transporte de entulho e grandes objetos depositados irregularmente nas vias, logradouros e áreas públicas",
-          "Fornecimento, instalação e reposição de papeleiras e outros equipamentos de recepção de resíduos",
-          "Remoção de animais mortos de proprietários não identificados em vias e logradouros públicos",
-          "Operação dos Ecopontos",
-          "Remoção de Resíduos dos Ecopontos",
-        ],
+        servicos_excluidos: [],
+        servicos_incluidos: BFS_IF_INCLUSAO_SQL,
         if_por_sub: ifPorSub,
         filtros_aplicados: [
           "Data_Fiscalizacao no período",
-          "Todos os BFS exceto 5 serviços: Coleta e transporte de entulho e grandes objetos...; Fornecimento, instalação e reposição de papeleiras...; Remoção de animais mortos de proprietários não identificados...; Operação dos Ecopontos; Remoção de Resíduos dos Ecopontos",
+          `Somente BFS dos ${BFS_IF_INCLUSAO_SQL.length} serviços escalonados: ${BFS_IF_INCLUSAO_SQL.join("; ")}`,
           "Exclui BFS cujo fiscal (coluna Fiscal) começa por \"SELIMP -\" (fiscalização interna SELIMP)",
           "Sem irregularidade = Status = 'Sem Irregularidades'",
           "Cálculo: IF por sub = (sem irregularidades / total) × 100; sub sem BFS fica com 0% na memória e não entra no divisor; IF final = média das subs com BFS",
