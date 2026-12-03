@@ -1732,7 +1732,10 @@ export const uploadRoutes: FastifyPluginAsync = async (fastify) => {
     sourceFile: string
   ) => {
     const parseType = ddmxParseConfig[target];
-    const todas = parseIptWorkbook(buffer, parseType);
+    // Rotas de teste do sistema (ex.: "TESTE-CONFORCE-...") não são despachos reais: ficam fora da importação.
+    const todas = parseIptWorkbook(buffer, parseType).filter(
+      (r) => !/^\s*TESTE-/i.test(String(r.raw?.rota ?? ""))
+    );
     // Light e varrição trazem o espelho CLIMP (rota "-AAAA"): vai para tabela própria.
     const aceitaEspelho = target !== "compactadores";
     const espelho = aceitaEspelho ? todas.filter((r) => isLinhaEspelhoClimp(r.raw)) : [];
