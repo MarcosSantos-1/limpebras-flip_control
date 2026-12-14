@@ -14,6 +14,9 @@ import {
 import { detectDdmxWorkbookType, parseIptWorkbook, type IptFileType } from "../services/parseIptXlsx.js";
 import { reconcileCronograma, type CronogramaImportFile } from "../services/importCronogramaPlano.js";
 import { getLastCronogramaImport } from "../services/cronograma.js";
+import { aplicarVigenciasNosModulos } from "../services/vigencia.js";
+import { isPlanilhaOperacao } from "../services/parseCronogramaOperacao.js";
+import { importarCronogramaOperacao } from "../services/importCronogramaOperacao.js";
 import { parseSetoresModulosWorkbook } from "../services/parseSetoresModulos.js";
 import { enrichDadosBateriaFromSetoresModulos } from "../services/enrichDadosBateriaFromSetores.js";
 import { normalizarSetor, parseSetor, resolveTipoServicoExibicao } from "../constants/ipt.js";
@@ -3040,7 +3043,16 @@ export const uploadRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     try {
-      const report = await reconcileCronograma(arquivos, { dryRun, replaceDatas });
+      const operacao = arquivos.filter((a) => isPlanilhaOperacao(a.buffer));
+      if (operacao.length > 0 && arquivos.length > 1) {
+        return reply.code(400).send({ detail: "Envie a planilha Cronograma Operação sozinha." });
+      }
+      const report = operacao.length
+        ? await importarCronogramaOperacao(operacao[0], {
+            dryRun,
+            hoje: new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date()),
+          })
+        : await reconcileCronograma(arquivos, { dryRun, replaceDatas });
 
       if (report.setores_arquivo === 0) {
         return reply.code(400).send({
@@ -3052,6 +3064,7 @@ export const uploadRoutes: FastifyPluginAsync = async (fastify) => {
 
       if (!dryRun) {
         invalidatePrefix("ipt_preview");
+        invalidatePrefix("ipt_modulos_bateria");
         invalidatePrefix("kpis");
         const sourceFiles = report.por_arquivo.map((a) => a.arquivo).join(", ") || "cronograma";
         await pool
@@ -3138,6 +3151,11 @@ export const uploadRoutes: FastifyPluginAsync = async (fastify) => {
         inserted += 1;
       }
 
+      // A planilha de módulos pode trazer os dias de antes da mudança de escala.
+      await aplicarVigenciasNosModulos(
+        client,
+        new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date()),
+      );
       const moduloSelimp = await refreshModuloSelimp(client);
       await client.query("COMMIT");
       invalidatePrefix("ipt_modulos_bateria");

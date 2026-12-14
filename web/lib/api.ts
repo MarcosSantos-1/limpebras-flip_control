@@ -470,7 +470,7 @@ export interface IptPreviewBateriaDdmxDia {
 export interface CronogramaImportReport {
   dry_run: boolean;
   modo_datas: "mesclar" | "substituir";
-  por_arquivo: Array<{ arquivo: string; modelo: "escalonado" | "fixo" | null; setores: number }>;
+  por_arquivo: Array<{ arquivo: string; modelo: "escalonado" | "fixo" | "operacao" | null; setores: number }>;
   setores_arquivo: number;
   novos: number;
   atualizados: number;
@@ -479,6 +479,11 @@ export interface CronogramaImportReport {
   removidos: string[];
   delecao_aplicada: boolean;
   avisos: string[];
+  // Só na planilha "Cronograma Operação".
+  vigencia_inicio?: string;
+  mudancas?: Array<{ setor: string; de: string; para: string }>;
+  recodificados?: Array<{ de: string; para: string; modulos: number }>;
+  encerrados?: string[];
 }
 
 export type StatusDiaDespacho = "conforme" | "nao_despachado" | "fora_plano" | "zerado" | "nao_previsto";

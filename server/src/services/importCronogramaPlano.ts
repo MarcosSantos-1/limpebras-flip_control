@@ -20,7 +20,7 @@ export interface CronogramaImportFile {
 export interface CronogramaImportReport {
   dry_run: boolean;
   modo_datas: "mesclar" | "substituir";
-  por_arquivo: Array<{ arquivo: string; modelo: CronogramaModelo | null; setores: number }>;
+  por_arquivo: Array<{ arquivo: string; modelo: CronogramaModelo | "operacao" | null; setores: number }>;
   setores_arquivo: number; // total de setores na união dos arquivos
   novos: number;
   atualizados: number;
@@ -29,6 +29,11 @@ export interface CronogramaImportReport {
   removidos: string[]; // setores efetivamente removidos (ou candidatos no dry-run)
   delecao_aplicada: boolean;
   avisos: string[];
+  // Só na planilha "Cronograma Operação".
+  vigencia_inicio?: string;
+  mudancas?: Array<{ setor: string; de: string; para: string }>;
+  recodificados?: Array<{ de: string; para: string; modulos: number }>;
+  encerrados?: string[];
 }
 
 /**
@@ -98,6 +103,20 @@ export async function reconcileCronograma(
 
     let datasInseridas = 0;
     let datasRemovidas = 0;
+
+    const temVigencia = (await client.query(`SELECT to_regclass('cronograma_vigencias') AS t`)).rows[0]?.t;
+    if (temVigencia) {
+      const vig = await client.query<{ c: number }>(
+        `SELECT COUNT(DISTINCT setor)::int AS c FROM cronograma_vigencias WHERE setor = ANY($1)`,
+        [Array.from(uniao.keys())],
+      );
+      const total = vig.rows[0]?.c ?? 0;
+      if (total > 0) {
+        avisos.push(
+          `${total} setor(es) têm mudança de escala vigente (planilha Cronograma Operação): os dias desta planilha NÃO valem sobre ela.`,
+        );
+      }
+    }
 
     // Preview do modo "substituir": quantas datas antigas seriam apagadas.
     if (opts.dryRun && replaceDatas) {

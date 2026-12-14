@@ -9,6 +9,7 @@ import {
   resolveVpCanonicalFromDdmx,
 } from "../constants/ipt.js";
 import { parseDespachoColagem } from "./parseDespachoColagem.js";
+import { diasVigentes, rotuloDias } from "./vigencia.js";
 import {
   despachoOperacionalPresente,
   escolherPercentualOperacional,
@@ -115,17 +116,16 @@ function ddMM(key: string): string {
 function esperadoNoDia(info: CronogramaSetorInfo, dia: string, datasSet: Set<string>): boolean {
   if (info.modelo === "fixo") {
     const tok = WEEKDAY_TOKEN[dateKeyToDate(dia).getDay()];
-    return Array.isArray(info.diasSemana) && info.diasSemana.includes(tok);
+    return (diasVigentes(info.vigencias, dia) ?? info.diasSemana ?? []).includes(tok);
   }
   return datasSet.has(dia);
 }
 
 function proximaProgramacao(info: CronogramaSetorInfo, dia: string): string | null {
   if (info.modelo === "fixo") {
-    if (!info.diasSemana || info.diasSemana.length === 0) return null;
     for (let i = 1; i <= 14; i++) {
       const k = addDaysKey(dia, i);
-      if (info.diasSemana.includes(WEEKDAY_TOKEN[dateKeyToDate(k).getDay()])) return ddMM(k);
+      if (esperadoNoDia(info, k, new Set())) return ddMM(k);
     }
     return null;
   }
@@ -348,7 +348,9 @@ export async function buildDespachosResponse(
       setor: s.setor,
       subprefeitura: s.subSigla,
       tipo_servico: tipoServicoLabel(s),
-      frequencia: s.frequenciaTexto ?? (s.frequenciaCodigo ? getFrequenciaDescricao(s.frequenciaCodigo) : null),
+      frequencia: diasVigentes(s.vigencias, dia)
+        ? rotuloDias(diasVigentes(s.vigencias, dia)!)
+        : s.frequenciaTexto ?? (s.frequenciaCodigo ? getFrequenciaDescricao(s.frequenciaCodigo) : null),
       turno: normalizeTurno(s.turno),
       esperado,
       despachadoManual,

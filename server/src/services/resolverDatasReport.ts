@@ -9,6 +9,7 @@ import {
   type ReportLinhaComData,
   type ReportLinhaRaw,
 } from "./estimarDataReport.js";
+import { carregarVigencias, esperadoPorVigencia, type VigenciasPorSetor } from "./vigencia.js";
 
 const DATA_PLANEJADA_ALIASES = ["data_planejada", "data", "data_planejado", "data_execucao"] as const;
 
@@ -58,13 +59,17 @@ export function extrairDataPlanejadaRaw(raw: Record<string, string>): string | n
 export function isDespachoEsperado(
   plano: string,
   dateKey: string,
-  cronogramaMap: Map<string, string[]>
+  cronogramaMap: Map<string, string[]>,
+  vigencias: VigenciasPorSetor = new Map()
 ): boolean {
   const normalized = normalizarSetor(plano);
   if (!normalized || !dateKey) return false;
 
   const cronDates = cronogramaMap.get(normalized) ?? [];
   if (cronDates.includes(dateKey)) return true;
+
+  const porVigencia = esperadoPorVigencia(vigencias.get(normalized), dateKey);
+  if (porVigencia !== null) return porVigencia;
 
   const parsed = parseSetor(normalized);
   if (parsed?.frequencia && isFrequencyDate(parsed.frequencia, dateKey)) return true;
@@ -93,6 +98,7 @@ export async function resolverDatasReport(
   periodoFinal: string
 ): Promise<ResolverDatasReportResult> {
   const cronogramaMap = await carregarCronograma(periodoInicial, periodoFinal);
+  const vigencias = await carregarVigencias();
 
   const comDataSelimp: ReportLinhaComData[] = [];
   const semData: ReportLinhaRaw[] = [];
@@ -115,7 +121,7 @@ export async function resolverDatasReport(
         data_estimada: dataPlanejada,
         metodo_estimativa: "selimp_data_planejada",
         confianca_estimativa: "alta",
-        despacho_esperado: isDespachoEsperado(plano, dataPlanejada, cronogramaMap),
+        despacho_esperado: isDespachoEsperado(plano, dataPlanejada, cronogramaMap, vigencias),
       });
     } else {
       semData.push(linha);

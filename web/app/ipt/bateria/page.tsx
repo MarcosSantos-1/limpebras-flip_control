@@ -1062,6 +1062,28 @@ function freqClasseFromSetor(setor: string): "alternado" | "bissemanal" | "outro
   return "outro";
 }
 
+const DIAS_PREFIXO = ["seg", "ter", "qua", "qui", "sex", "sab", "dom"];
+
+/** Quantos dias por semana o texto descreve ("Terça a Sábado" → 5, "Quarta/Sexta" → 2). */
+function diasPorSemana(texto: string): number | null {
+  const norm = texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  if (norm.startsWith("sem programacao")) return 0;
+  const achados = norm
+    .split(/\s*(?:\/|,|;|\ba\b|\be\b)\s*/)
+    .map((p) => DIAS_PREFIXO.indexOf(p.slice(0, 3)))
+    .filter((i) => i >= 0);
+  if (achados.length === 0) return null;
+  if (achados.length === 2 && /\sa\s/.test(norm)) return ((achados[1] - achados[0] + 7) % 7) + 1;
+  return new Set(achados).size;
+}
+
+/** Hibernação vale para setores de 2 ou 3 dias por semana; sem os dias, usa o código do setor. */
+function setorPodeHibernar(sd: ModuleSetorDia): boolean {
+  const n = diasPorSemana(sd.dias ?? "");
+  if (n !== null) return n === 2 || n === 3;
+  return freqClasseFromSetor(sd.setor) !== "outro";
+}
+
 /** Datas de despacho SELIMP do módulo (yyyy-MM-dd), únicas e ordenadas do mais recente ao mais antigo. */
 function execDatesDesc(m: ModuleData): string[] {
   const set = new Set<string>();
@@ -1092,8 +1114,7 @@ function hibernacaoDatesDesc(m: ModuleData): string[] {
  */
 function isHibernando(m: ModuleData, manutStatus: ManutencaoModuloStatus | null): boolean {
   if (m.statusBateria !== "DESATUALIZADA") return false;
-  const classes = setoresDiasOf(m).map((sd) => freqClasseFromSetor(sd.setor));
-  if (!classes.some((c) => c === "alternado" || c === "bissemanal")) return false;
+  if (!setoresDiasOf(m).some(setorPodeHibernar)) return false;
   if (isTrocaBlockedManutStatus(manutStatus)) return false;
   const datas = hibernacaoDatesDesc(m).slice(0, 3);
   if (datas.length < 3) return false;

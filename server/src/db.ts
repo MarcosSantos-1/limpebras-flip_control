@@ -391,6 +391,22 @@ export async function runMigrations() {
     await client.query("CREATE INDEX IF NOT EXISTS idx_cronograma_datas_data ON cronograma_datas(data)").catch(() => {});
 
     /**
+     * Vigência dos dias de execução (mudança de escala no meio do plano). A partir de `inicio`
+     * vale `dias_semana`; datas anteriores seguem o cadastro original.
+     */
+    await client.query("ALTER TABLE cronograma_setores ADD COLUMN IF NOT EXISTS setor_anterior TEXT");
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS cronograma_vigencias (
+        setor TEXT NOT NULL REFERENCES cronograma_setores(setor) ON DELETE CASCADE,
+        inicio DATE NOT NULL,
+        dias_semana TEXT[] NOT NULL,
+        source_file TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        PRIMARY KEY (setor, inicio)
+      );
+    `);
+
+    /**
      * Despachos diários (página Despachos SELIMP): lançamento operacional por setor/dia,
      * alimentado pela COLAGEM da grade da SELIMP (parseDespachoColagem) ou manualmente.
      * O percentual de execução vem depois, do Report SELIMP D-1 (ipt_report_linhas).

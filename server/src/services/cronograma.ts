@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import { pool } from "../db.js";
 import { normalizarSetor } from "../constants/ipt.js";
+import type { Vigencia } from "./vigencia.js";
 
 /** Aceita o pool ou um client de transação. */
 type Querier = Pool | PoolClient;
@@ -19,7 +20,14 @@ export interface CronogramaSetorInfo {
   diasSemana: string[] | null;
   anoPlano: number | null;
   datas: string[]; // YYYY-MM-DD (vazio para fixos)
+  vigencias: Vigencia[]; // mudanças de dias com data de início
 }
+
+const SELECT_VIGENCIAS = `COALESCE(
+    (SELECT json_agg(json_build_object('inicio', to_char(v.inicio, 'YYYY-MM-DD'), 'diasSemana', v.dias_semana) ORDER BY v.inicio)
+     FROM cronograma_vigencias v WHERE v.setor = s.setor),
+    '[]'
+  ) AS vigencias`;
 
 /**
  * Datas (YYYY-MM-DD) por setor para a lista informada.
@@ -89,6 +97,7 @@ function mapRowToInfo(row: any): CronogramaSetorInfo {
     diasSemana: Array.isArray(row.dias_semana) ? row.dias_semana : null,
     anoPlano: row.ano_plano ?? null,
     datas: Array.isArray(row.datas) ? row.datas.filter(Boolean) : [],
+    vigencias: Array.isArray(row.vigencias) ? row.vigencias : [],
   };
 }
 
@@ -104,7 +113,7 @@ export async function getCronogramaInfo(
         (SELECT array_agg(to_char(d.data, 'YYYY-MM-DD') ORDER BY d.data)
          FROM cronograma_datas d WHERE d.setor = s.setor),
         '{}'
-      ) AS datas
+      ) AS datas, ${SELECT_VIGENCIAS}
      FROM cronograma_setores s
      WHERE s.setor = $1`,
     [norm],
@@ -146,7 +155,7 @@ export async function listCronogramaSetores(
         (SELECT array_agg(to_char(d.data, 'YYYY-MM-DD') ORDER BY d.data)
          FROM cronograma_datas d WHERE d.setor = s.setor),
         '{}'
-      ) AS datas
+      ) AS datas, ${SELECT_VIGENCIAS}
      FROM cronograma_setores s
      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
      ORDER BY s.setor`,

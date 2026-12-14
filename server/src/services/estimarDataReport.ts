@@ -6,8 +6,8 @@ import {
   CRONOGRAMA_SERVICOS,
   toDateKey,
   parseDateKeyLocal,
-  generateFrequencyDates,
 } from "../constants/ipt.js";
+import { carregarVigencias, datasEsperadasSetor, type VigenciasPorSetor } from "./vigencia.js";
 
 export interface ReportLinhaRaw {
   plano: string;
@@ -50,6 +50,7 @@ export async function estimarDatasReport(
 ): Promise<ReportLinhaComData[]> {
   const cronogramaMap = await carregarCronograma(periodoInicial, periodoFinal);
   const consolidadoDatas = await carregarDatasConsolidado(periodoInicial, periodoFinal);
+  const vigencias = await carregarVigencias();
 
   const porPlano = new Map<string, ReportLinhaRaw[]>();
   for (const linha of linhas) {
@@ -98,7 +99,7 @@ export async function estimarDatasReport(
 
     // Passo 2: Frequência — para QUALQUER serviço que tenha código de frequência
     if (frequencia) {
-      const datasValidas = generateFrequencyDates(frequencia, periodoInicial, periodoFinal);
+      const datasValidas = datasEsperadasSetor(vigencias.get(plano), frequencia, periodoInicial, periodoFinal);
       if (datasValidas.length > 0) {
         for (let i = 0; i < linhasOrdenadas.length; i++) {
           const linha = linhasOrdenadas[i];
@@ -136,7 +137,7 @@ export async function estimarDatasReport(
   }
 
   // Pós-processamento: refinar linhas sem data usando vizinhos com data conhecida
-  refinarPorVizinhanca(resultado, periodoInicial, periodoFinal, consolidadoDatas);
+  refinarPorVizinhanca(resultado, periodoInicial, periodoFinal, consolidadoDatas, vigencias);
 
   resultado.sort((a, b) => a.posicao_original - b.posicao_original);
   return resultado;
@@ -153,6 +154,7 @@ function refinarPorVizinhanca(
   periodoInicial: string,
   periodoFinal: string,
   consolidadoDatas: Set<string>,
+  vigencias: VigenciasPorSetor,
 ): void {
   const porPosicao = [...resultado].sort(
     (a, b) => a.posicao_original - b.posicao_original,
@@ -191,7 +193,7 @@ function refinarPorVizinhanca(
 
     // Se tem frequência, gera datas válidas dentro do intervalo dos vizinhos
     if (item.frequencia) {
-      const datasNoIntervalo = generateFrequencyDates(item.frequencia, dataMin, dataMax);
+      const datasNoIntervalo = datasEsperadasSetor(vigencias.get(item.plano), item.frequencia, dataMin, dataMax);
       if (datasNoIntervalo.length > 0) {
         // Pega a data mais próxima do meio do intervalo
         const midIdx = Math.floor(datasNoIntervalo.length / 2);

@@ -6,7 +6,6 @@ import {
   getSubFromPlano,
   resolveTipoServicoExibicao,
   getFrequenciaDescricao,
-  generateFrequencyDates,
   isFrequencyDate,
   findNextExpectedByFrequency,
   parseDateKeyLocal,
@@ -15,6 +14,7 @@ import {
 } from "../constants/ipt.js";
 import { calcularCenariosIPT } from "./ipt-pf-algoritmo.js";
 import { getCronogramaDatas } from "./cronograma.js";
+import { carregarVigencias, datasEsperadasSetor, diasVigentes, esperadoPorVigencia, rotuloDias } from "./vigencia.js";
 import {
   parseDdmxBateriaFromRaw,
   summarizeDdmxBateriaDia,
@@ -1119,9 +1119,12 @@ export async function buildIptPreviewFromConsolidado(
     const allSetores = rows.map((r) => r.plano);
     const cronMap = await getCronogramaDatas(allSetores, client);
 
+    const vigencias = await carregarVigencias(client);
     const today = yesterdayKey;
     for (const row of rows) {
       const key = normalizarSetor(row.plano);
+      const diasAtuais = diasVigentes(vigencias.get(key), today);
+      if (diasAtuais) row.frequencia = rotuloDias(diasAtuais);
       const allDates = cronMap.get(key);
       if (allDates && allDates.length > 0) {
         const sorted = [...new Set(allDates)].sort();
@@ -1131,13 +1134,15 @@ export async function buildIptPreviewFromConsolidado(
       } else if (row.frequencia_codigo) {
         const winStart = dateKeyAddDays(today, -120);
         const winEnd = dateKeyAddDays(today, 120);
-        const freqDates = generateFrequencyDates(row.frequencia_codigo, winStart, winEnd);
+        const freqDates = datasEsperadasSetor(vigencias.get(key), row.frequencia_codigo, winStart, winEnd);
         const sorted = [...new Set(freqDates)].sort();
         if (sorted.length > 0) {
           const future = sorted.filter((d) => d > today);
           row.cronograma_preview = buildCronogramaPreviewFromSorted(sorted, today);
           row.proxima_programacao =
-            future.length > 0 ? future[0] : findNextExpectedByFrequency(row.frequencia_codigo, today);
+            future.length > 0 || vigencias.has(key)
+              ? (future[0] ?? null)
+              : findNextExpectedByFrequency(row.frequencia_codigo, today);
         }
       }
     }
@@ -1151,7 +1156,7 @@ export async function buildIptPreviewFromConsolidado(
         const inCron = cronSet.has(d.data);
         const inFreq =
           freqCode != null && String(freqCode).length === 4 && isFrequencyDate(String(freqCode), d.data);
-        d.esperado = inCron || inFreq;
+        d.esperado = inCron || (esperadoPorVigencia(vigencias.get(key), d.data) ?? inFreq);
       }
     }
   }

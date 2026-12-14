@@ -4,7 +4,8 @@ import { cacheKey, getOrSet, invalidatePrefix } from "../cache.js";
 import { BFS_DEFESA_EXCLUSAO_SQL, sqlBfsFiscalNaoEhSelimp } from "../constants/bfs.js";
 import { computeIfEstimadoAdc } from "../services/ifBfs.js";
 import { findSetorByCoords, parseCoordenada, findSetorByPlano } from "../services/setorLookup.js";
-import { parseSetor, FREQUENCIAS, normalizarSetor } from "../constants/ipt.js";
+import { parseSetor, FREQUENCIAS, normalizarSetor, toDateKey } from "../constants/ipt.js";
+import { carregarVigencias, diasVigentes, rotuloDias } from "../services/vigencia.js";
 import { requirePageAccess } from "../auth.js";
 
 const STATUS_DEFESA_VALID = new Set(["Analisar", "Irregular", "Contestar"]);
@@ -399,6 +400,10 @@ export const cncRoutes: FastifyPluginAsync = async (fastify) => {
         frequencia = FREQUENCIAS[code] ?? null;
       }
     }
+
+    const vigencias = await carregarVigencias();
+    const diasAtuais = diasVigentes(vigencias.get(normalizarSetor(setor)), toDateKey(new Date())!);
+    if (diasAtuais) frequencia = rotuloDias(diasAtuais);
 
     return {
       setor: setor,

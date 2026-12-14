@@ -50,6 +50,7 @@ import {
 } from "../services/ddmx-operacional.js";
 import { parseDdmxBateriaFromRaw } from "../services/parseDdmxBateria.js";
 import { listCronogramaSetores } from "../services/cronograma.js";
+import { diasVigentes } from "../services/vigencia.js";
 import { buildDespachosResponse, colarDespachos, despacharManual } from "../services/despachosDiarios.js";
 import { percentDisplayToDecimal } from "../services/parseRelatorioConsolidado.js";
 import { formatDataInstalacaoBr } from "../services/formatDataInstalacaoBr.js";
@@ -2012,7 +2013,9 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
         turno: s.turno,
         local: s.local,
         feira: s.feira,
-        dias_semana: s.diasSemana,
+        dias_semana:
+          diasVigentes(s.vigencias, new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date())) ??
+          s.diasSemana,
         ano_plano: s.anoPlano,
         datas: s.datas,
       })),

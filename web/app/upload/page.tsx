@@ -348,6 +348,7 @@ function CronogramaPreview({
   const isPreview = report.dry_run;
   const temRemovidos = report.removidos.length > 0;
   const substituir = report.modo_datas === "substituir";
+  const vigencia = report.vigencia_inicio?.split("-").reverse().join("/");
 
   return (
     <div
@@ -378,7 +379,7 @@ function CronogramaPreview({
               : "bg-slate-100 text-slate-700 dark:bg-muted dark:text-muted-foreground",
           )}
         >
-          {substituir ? "Datas: substituir" : "Datas: mesclar"}
+          {vigencia ? `Vale a partir de ${vigencia}` : substituir ? "Datas: substituir" : "Datas: mesclar"}
         </span>
       </div>
 
@@ -412,6 +413,32 @@ function CronogramaPreview({
           </span>
         ))}
       </div>
+
+      {!!report.mudancas?.length && (
+        <div className="mt-4 rounded-xl border border-border bg-muted/40 p-3">
+          <div className="text-xs font-semibold text-foreground">
+            {report.mudancas.length} setores mudam de dias
+          </div>
+          <div className="mt-2 max-h-48 overflow-y-auto font-mono text-[11px] leading-relaxed text-muted-foreground">
+            {report.mudancas.map((m) => (
+              <div key={m.setor}>
+                {m.setor}: {m.de} → <span className="text-foreground">{m.para}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {(!!report.recodificados?.length || !!report.encerrados?.length) && (
+        <div className="mt-4 rounded-xl border border-red-200/70 bg-red-50/70 p-3 text-[11px] leading-relaxed text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
+          {report.recodificados?.map((r) => (
+            <div key={r.de}>
+              Setor muda de código: {r.de} → {r.para} ({r.modulos} módulo(s) movido(s))
+            </div>
+          ))}
+          {!!report.encerrados?.length && <div>Ficam sem programação: {report.encerrados.join(", ")}</div>}
+        </div>
+      )}
 
       {temRemovidos && (
         <div className="mt-4 rounded-xl border border-red-200/70 bg-red-50/70 p-3 dark:border-red-900/50 dark:bg-red-950/30">
@@ -1632,14 +1659,14 @@ export default function UploadPage() {
                 accent="slate"
                 icon={CalendarDays}
                 title="Cronograma do Plano de Trabalho — importação anual"
-                subtitle="Envie as DUAS planilhas juntas: “Cronogramas de Serviços Escalonados” (datas) e “Cronogramas de Serviços Fixos” (dias da semana). Substitui o cronograma vigente e remove setores que sumiram."
+                subtitle="Plano anual: envie as DUAS planilhas juntas (Escalonados e Fixos). Mudança de escala: envie só a “Cronograma Operação”, que vale a partir da DATA INÍCIO e preserva o passado."
               >
                 <UploadDropzone
                   inputId="iptCronograma"
                   accept=".xlsx"
                   tone="neutral"
                   loading={states.iptCronograma.status === "uploading"}
-                  helperText="Selecione os 2 arquivos XLSX (Escalonados + Fixos). O sistema mostra uma pré-visualização antes de gravar."
+                  helperText="Escalonados + Fixos, ou a planilha Cronograma Operação sozinha. O sistema mostra uma pré-visualização antes de gravar."
                   onFilesSelected={handleCronogramaUpload}
                 />
 

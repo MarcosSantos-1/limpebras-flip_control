@@ -1008,9 +1008,22 @@ export const bateriaRoutes: FastifyPluginAsync = async (fastify) => {
   // Dias de frequência do setor na janela [data_ordenado, reinstalação|hoje]:
   // setores fixos usam dias_semana (token dom..sab); escalonados usam datas explícitas (cronograma_datas).
   const WEEKDAY_TOKENS = `(ARRAY['dom','seg','ter','qua','qui','sex','sab'])`;
-  const FREQ_DAY_COND = `(
-    (cs.dias_semana IS NOT NULL AND ${WEEKDAY_TOKENS}[EXTRACT(DOW FROM gd.d)::int + 1] = ANY(cs.dias_semana))
-    OR EXISTS (SELECT 1 FROM cronograma_datas cd WHERE cd.setor = sm.setor AND cd.data = gd.d::date)
+  // Vigência (mudança de escala) vale a partir do início; antes dela, setor recodificado usa o código antigo.
+  const FREQ_DAY_COND = `EXISTS (
+    SELECT 1 FROM cronograma_setores cs
+     WHERE cs.setor = CASE
+             WHEN gd.d::date < (SELECT MIN(v.inicio) FROM cronograma_vigencias v WHERE v.setor = sm.setor)
+             THEN COALESCE((SELECT n.setor_anterior FROM cronograma_setores n WHERE n.setor = sm.setor), sm.setor)
+             ELSE sm.setor
+           END
+       AND (
+         ${WEEKDAY_TOKENS}[EXTRACT(DOW FROM gd.d)::int + 1] = ANY(COALESCE(
+           (SELECT v.dias_semana FROM cronograma_vigencias v
+             WHERE v.setor = cs.setor AND v.inicio <= gd.d::date ORDER BY v.inicio DESC LIMIT 1),
+           cs.dias_semana
+         ))
+         OR EXISTS (SELECT 1 FROM cronograma_datas cd WHERE cd.setor = cs.setor AND cd.data = gd.d::date)
+       )
   )`;
   // Lista os dias de frequência na janela, marcando se cada dia foi contestado.
   const SELECT_CONTESTACAO_DIAS = `
@@ -1021,7 +1034,6 @@ export const bateriaRoutes: FastifyPluginAsync = async (fastify) => {
            mc.print_path
       FROM modulo_manutencoes mm
       JOIN setores_modulos sm ON sm.selimp_codigo = mm.modulo_selimp
-      LEFT JOIN cronograma_setores cs ON cs.setor = sm.setor
       CROSS JOIN LATERAL generate_series(
         mm.data_ordenado::timestamp,
         COALESCE(mm.data_reinstalacao, CURRENT_DATE)::timestamp,
@@ -1211,7 +1223,6 @@ export const bateriaRoutes: FastifyPluginAsync = async (fastify) => {
                 mc.print_titulo,
                 mc.print_path
            FROM setores_modulos sm
-           LEFT JOIN cronograma_setores cs ON cs.setor = sm.setor
            CROSS JOIN LATERAL generate_series($2::timestamp, COALESCE($3::date, CURRENT_DATE)::timestamp, interval '1 day') AS gd(d)
            LEFT JOIN manutencao_contestacoes mc ON mc.modulo_selimp = $1 AND mc.data = gd.d::date
           WHERE sm.selimp_codigo = $1 AND ${FREQ_DAY_COND}
