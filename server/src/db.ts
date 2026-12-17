@@ -276,6 +276,26 @@ export async function runMigrations() {
     `);
 
     await client.query(`
+      CREATE TABLE IF NOT EXISTS adc_comparativo_mensal (
+        ano INTEGER NOT NULL,
+        mes INTEGER NOT NULL,
+        oficial_adc NUMERIC(6,2),
+        oficial_ipt NUMERIC(6,2),
+        oficial_if NUMERIC(6,2),
+        oficial_ird NUMERIC(6,2),
+        oficial_ia NUMERIC(6,2),
+        est_adc NUMERIC(6,2),
+        est_ipt NUMERIC(6,2),
+        est_if NUMERIC(6,2),
+        est_ird NUMERIC(6,2),
+        est_ia NUMERIC(6,2),
+        observacao TEXT NOT NULL DEFAULT '',
+        updated_at TIMESTAMPTZ DEFAULT NOW(),
+        PRIMARY KEY (ano, mes)
+      );
+    `);
+
+    await client.query(`
       CREATE TABLE IF NOT EXISTS ipt_imports (
         id SERIAL PRIMARY KEY,
         file_type TEXT NOT NULL,

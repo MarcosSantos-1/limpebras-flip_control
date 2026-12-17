@@ -4,7 +4,7 @@ import { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { MainLayout } from "@/components/layout/main-layout";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { type SAC, type CNC } from "@/lib/api";
 import {
   format,
@@ -24,7 +24,8 @@ import Lottie from "lottie-react";
 import loadingAnimation from "@/public/Loading.json";
 import { SACsChart } from "@/components/sacs-chart";
 import { SACsBySubChart, type SACsBySubDatum } from "@/components/sacs-by-sub-chart";
-import { CNCsBySubChart, type CNCsBySubDatum } from "@/components/cncs-by-sub-chart";
+import { IfPorSubCard } from "@/components/if-por-sub-card";
+import { AdcComparativoCard } from "@/components/adc-comparativo-card";
 import { SACsOverdueBySubChart, type SACOverdueBySubDatum } from "@/components/sacs-overdue-by-sub-chart";
 import { IptDdmxCharts } from "@/components/ipt-ddmx-charts";
 import { IptEspelhoClimp } from "@/components/ipt-espelho-climp";
@@ -216,104 +217,6 @@ function computeSacsOverdueBySub(items: SAC[]): SACOverdueBySubDatum[] {
   return SUBPREFEITURAS.map((sub) => map[sub.code]);
 }
 
-function computeTopSacLocations(items: SAC[]) {
-  type Bucket = { quantidade: number; tipos: Map<string, number> };
-
-  const bairrosEscalonados = new Map<string, Bucket>();
-  const bairrosDemandantes = new Map<string, Bucket>();
-  const logradourosEscalonados = new Map<string, Bucket>();
-  const logradourosDemandantes = new Map<string, Bucket>();
-
-  const upsertBucket = (map: Map<string, Bucket>, key: string, tipoServico?: string | null) => {
-    if (!key) return;
-    const bucket = map.get(key) || { quantidade: 0, tipos: new Map<string, number>() };
-    bucket.quantidade += 1;
-    const tipo = (tipoServico || "").trim();
-    if (tipo) bucket.tipos.set(tipo, (bucket.tipos.get(tipo) || 0) + 1);
-    map.set(key, bucket);
-  };
-
-  items.forEach((sac) => {
-    const classificacao = (sac.classificacao_servico || "").trim();
-    const foraEscopo = (sac.finalizado_fora_de_escopo || "").trim().toUpperCase();
-    const procedente = (sac.procedente_por_status || "").trim().toUpperCase();
-    const isDemandanteIA = classificacao === "Solicitação" && foraEscopo === "NÃO";
-    const isEscalonadoIRD = classificacao === "Reclamação" && foraEscopo === "NÃO" && procedente === "PROCEDE";
-    if (!isDemandanteIA && !isEscalonadoIRD) return;
-
-    const normalized = normalizeSubprefeitura(sac.subprefeitura) || "";
-    const subCode = SUBPREF_LOOKUP[normalized] || SUBPREF_LOOKUP[sac.subprefeitura?.toUpperCase() || ""];
-    const bairro = extractBairro(sac.endereco_text);
-    const logradouro = extractLogradouro(sac.endereco_text);
-    const tipoServico = sac.tipo_servico;
-
-    if (isEscalonadoIRD) {
-      if (bairro && subCode) upsertBucket(bairrosEscalonados, `${bairro} (${subCode})`, tipoServico);
-      if (logradouro) upsertBucket(logradourosEscalonados, logradouro, tipoServico);
-    }
-    if (isDemandanteIA) {
-      if (bairro && subCode) upsertBucket(bairrosDemandantes, `${bairro} (${subCode})`, tipoServico);
-      if (logradouro) upsertBucket(logradourosDemandantes, logradouro, tipoServico);
-    }
-  });
-
-  const toRanking = (map: Map<string, Bucket>, includeTipo: boolean): SACLocationRankingDatum[] => {
-    return Array.from(map.entries())
-      .map(([nome, bucket]) => {
-        const tipos = Array.from(bucket.tipos.entries())
-          .map(([tipoServico, quantidade]) => ({ tipoServico, quantidade }))
-          .sort((a, b) => b.quantidade - a.quantidade)
-          .slice(0, 8);
-        let tipoMaisFrequente: string | undefined;
-        if (includeTipo && tipos.length > 0) tipoMaisFrequente = tipos[0].tipoServico;
-        return { nome, quantidade: bucket.quantidade, tipoMaisFrequente, tipos };
-      })
-      .filter((item) => item.quantidade >= 3)
-      .sort((a, b) => b.quantidade - a.quantidade)
-      .slice(0, 50);
-  };
-
-  return {
-    bairrosEscalonados: toRanking(bairrosEscalonados, true),
-    bairrosDemandantes: toRanking(bairrosDemandantes, false),
-    logradourosEscalonados: toRanking(logradourosEscalonados, true),
-    logradourosDemandantes: toRanking(logradourosDemandantes, false),
-  };
-}
-
-function computeCncsBySub(items: CNC[], periodStart: Date, periodEnd: Date): CNCsBySubDatum[] {
-  const baseMap = SUBPREFEITURAS.reduce<Record<string, CNCsBySubDatum>>((acc, sub) => {
-    acc[sub.code] = {
-      subprefeitura: sub.code,
-      label: sub.label,
-      quantidade: 0,
-      semIrregularidade: 0,
-      comIrregularidade: 0,
-    };
-    return acc;
-  }, {});
-
-  const startBoundary = normalizeDateForComparison(startOfDay(periodStart));
-  const endBoundary = normalizeDateForComparison(endOfDay(periodEnd));
-
-  items.forEach((cnc) => {
-    try {
-      const abertura = normalizeDateForComparison(new Date(cnc.data_abertura));
-      if (isNaN(abertura.getTime()) || abertura < startBoundary || abertura > endBoundary) return;
-      const normalized = normalizeSubprefeitura(cnc.subprefeitura) || "";
-      const code = SUBPREF_LOOKUP[normalized] || SUBPREF_LOOKUP[cnc.subprefeitura?.toUpperCase() || ""];
-      if (!code || !baseMap[code]) return;
-      baseMap[code].quantidade += 1;
-      if (cnc.sem_irregularidade === true) baseMap[code].semIrregularidade += 1;
-      else baseMap[code].comIrregularidade += 1;
-    } catch {
-      // ignorar
-    }
-  });
-
-  return SUBPREFEITURAS.map((sub) => baseMap[sub.code]);
-}
-
 function DashboardContent() {
   const [selectedMonth, setSelectedMonth] = useState(() => startOfMonth(new Date()));
   const [adcOverrideOpen, setAdcOverrideOpen] = useState(false);
@@ -365,7 +268,6 @@ function DashboardContent() {
   const iptSemDados = Boolean(kpisData?.ipt_sem_dados);
 
   const sacItems = (sacsData?.items || []) as SAC[];
-  const cncItems = (cncsData?.items || []) as CNC[];
 
   const sacsHistory = useMemo(
     () => groupByDate(sacItems, "data_criacao", periodStart, periodEnd),
@@ -373,11 +275,6 @@ function DashboardContent() {
   );
   const sacsBySub = useMemo(() => computeSacsBySub(sacItems), [sacItems]);
   const sacsOverdueBySub = useMemo(() => computeSacsOverdueBySub(sacItems), [sacItems]);
-  const topLocations = useMemo(() => computeTopSacLocations(sacItems), [sacItems]);
-  const cncsBySub = useMemo(
-    () => computeCncsBySub(cncItems, periodStart, periodEnd),
-    [cncItems, periodStart, periodEnd]
-  );
 
   const today = new Date();
   const disableNextMonth = isSameMonth(selectedMonth, startOfMonth(today));
@@ -397,14 +294,6 @@ function DashboardContent() {
     setSelectedMonth((prev) => addMonths(prev, 1));
   };
 
-  const handleMonthInputChange = (value: string) => {
-    if (!value) return;
-    const [year, month] = value.split("-");
-    const y = Number(year);
-    const m = Number(month);
-    if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 12) return;
-    setSelectedMonth(startOfMonth(new Date(y, m - 1, 1)));
-  };
 
   return (
     <>
@@ -684,8 +573,9 @@ function DashboardContent() {
             onNextMonth={handleNextMonth}
             disableNextMonth={disableNextMonth}
           />
-          <CNCsBySubChart
-            data={cncsBySub}
+          <IfPorSubCard
+            inicio={dataInicio}
+            fim={dataFim}
             monthLabel={monthLabel}
             onPrevMonth={handlePrevMonth}
             onNextMonth={handleNextMonth}
@@ -708,145 +598,21 @@ function DashboardContent() {
           monthLabel={monthLabel}
         />
 
-        <div className="grid grid-cols-1 gap-4">
-          <Card className="border-0 bg-linear-to-br from-background to-muted/25 shadow-xl shadow-zinc-900/10">
-            <CardHeader>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <CardTitle className="text-xl">Rankings Avançados de SAC</CardTitle>
-                  <CardDescription>
-                    Expanda cada ranking para detalhar bairros/logradouros e tipos de serviço com maior volume.
-                  </CardDescription>
-                </div>
-                <div className="flex items-center gap-2">
-                  <label htmlFor="dashboard-month-rankings" className="text-xs text-muted-foreground">
-                    Mês dos rankings
-                  </label>
-                  <input
-                    id="dashboard-month-rankings"
-                    type="month"
-                    value={format(selectedMonth, "yyyy-MM")}
-                    max={format(today, "yyyy-MM")}
-                    onChange={(e) => handleMonthInputChange(e.target.value)}
-                    className="h-9 rounded-md border border-border bg-background px-3 text-sm"
-                  />
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {[
-                {
-                  title: "Bairros com mais SACs Escalonados",
-                  subtitle: "Top 50 por bairro + subprefeitura (com detalhamento por tipo)",
-                  data: topLocations.bairrosEscalonados,
-                },
-                {
-                  title: "Bairros com mais SACs Demandantes",
-                  subtitle: "Top 50 por bairro + subprefeitura",
-                  data: topLocations.bairrosDemandantes,
-                },
-                {
-                  title: "Logradouros com mais SACs Escalonados",
-                  subtitle: "Top 50 de vias com maior volume e composição por tipo",
-                  data: topLocations.logradourosEscalonados,
-                },
-                {
-                  title: "Logradouros com mais SACs Demandantes",
-                  subtitle: "Top 50 de vias com maior volume",
-                  data: topLocations.logradourosDemandantes,
-                },
-              ].map((group) => (
-                <details
-                  key={group.title}
-                  className="group/ranking rounded-xl bg-card/85 px-4 py-3 shadow-md shadow-zinc-900/10 transition-all open:shadow-xl hover:shadow-lg dark:bg-card/70 dark:shadow-none dark:hover:shadow-[0_0_24px_rgba(56,189,248,0.16)]"
-                >
-                  <summary className="cursor-pointer list-none select-none">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <p className="font-semibold text-foreground">{group.title}</p>
-                        <p className="text-xs text-muted-foreground">{group.subtitle}</p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs rounded-full bg-primary/10 text-primary px-2 py-1">
-                          {group.data.length} itens
-                        </span>
-                        <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-primary/10 text-primary transition-transform group-open/ranking:rotate-90">
-                          ▶
-                        </span>
-                      </div>
-                    </div>
-                    <p className="mt-2 text-[11px] text-muted-foreground">Clique para expandir/ocultar</p>
-                  </summary>
-
-                  <div className="mt-3 space-y-2">
-                    {group.data.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">Sem dados suficientes no período.</p>
-                    ) : (
-                      group.data.map((item, index) => (
-                        <details
-                          key={item.nome}
-                          className="group/item rounded-lg bg-background/95 p-3 shadow-md shadow-zinc-900/8 transition-all open:shadow-lg hover:shadow-lg dark:bg-background/90 dark:shadow-sm dark:hover:shadow-[0_0_14px_rgba(99,102,241,0.12)]"
-                        >
-                          <summary className="cursor-pointer list-none">
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                              <div className="min-w-0">
-                                <p className="text-sm font-medium truncate">
-                                  {index + 1}. {item.nome}
-                                </p>
-                                {item.tipoMaisFrequente && (
-                                  <p className="text-xs text-muted-foreground truncate">
-                                    Tipo mais frequente: {item.tipoMaisFrequente}
-                                  </p>
-                                )}
-                              </div>
-                              <div className="text-right">
-                                <p className="text-lg font-semibold">{item.quantidade}</p>
-                                <p className="text-[11px] text-muted-foreground">solicitações</p>
-                              </div>
-                            </div>
-                            <div className="mt-1 flex items-center justify-end">
-                              <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-indigo-500/10 text-indigo-500 transition-transform group-open/item:rotate-90">
-                                ▶
-                              </span>
-                            </div>
-                          </summary>
-
-                          <div className="mt-3 pt-3 border-t border-border/50">
-                            <p className="text-xs font-semibold text-muted-foreground mb-2">
-                              Solicitações por tipo de serviço
-                            </p>
-                            {item.tipos.length === 0 ? (
-                              <p className="text-xs text-muted-foreground">Sem detalhamento de tipo neste item.</p>
-                            ) : (
-                              <div className="space-y-2">
-                                {item.tipos.map((tipo) => (
-                                  <div key={`${item.nome}-${tipo.tipoServico}`} className="space-y-1">
-                                    <div className="flex items-center justify-between gap-2">
-                                      <p className="text-xs text-foreground truncate">{tipo.tipoServico}</p>
-                                      <p className="text-xs font-medium text-muted-foreground">{tipo.quantidade}</p>
-                                    </div>
-                                    <div className="h-1.5 rounded-full bg-muted overflow-hidden">
-                                      <div
-                                        className="h-full rounded-full bg-linear-to-r from-cyan-500 to-indigo-500"
-                                        style={{
-                                          width: `${Math.max(6, (tipo.quantidade / item.quantidade) * 100)}%`,
-                                        }}
-                                      />
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </details>
-                      ))
-                    )}
-                  </div>
-                </details>
-              ))}
-            </CardContent>
-          </Card>
-        </div>
+        <AdcComparativoCard
+          live={
+            indicators && !adcManual
+              ? {
+                  ano: selectedMonth.getFullYear(),
+                  mes: selectedMonth.getMonth() + 1,
+                  adc: indicators.data.ADC.total,
+                  ipt: indicators.iptPrevisao ? indicators.iptPrevisao.pontuacao : indicators.data.IPT.pontuacao ?? 0,
+                  if: indicators.data.IF.pontuacao,
+                  ird: indicators.data.IRD.pontuacao,
+                  ia: indicators.data.IA.pontuacao,
+                }
+              : null
+          }
+        />
 
       </div>
     </>

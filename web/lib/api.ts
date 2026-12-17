@@ -337,6 +337,22 @@ export interface KPIs {
   adc_override?: AdcOverrideInfo;
 }
 
+export interface ComparativoAdcMes {
+  ano: number;
+  mes: number;
+  oficial_adc: number | null;
+  oficial_ipt: number | null;
+  oficial_if: number | null;
+  oficial_ird: number | null;
+  oficial_ia: number | null;
+  est_adc: number | null;
+  est_ipt: number | null;
+  est_if: number | null;
+  est_ird: number | null;
+  est_ia: number | null;
+  observacao: string;
+}
+
 export interface AdcOverrideInfo {
   ativo: boolean;
   modo?: "por_indicador" | "total";
@@ -1716,6 +1732,21 @@ export const apiService = {
     observacao: string;
   }) => {
     const { data } = await api.put('/indicadores/adc-override', payload);
+    return data;
+  },
+
+  getComparativoAdc: async (): Promise<{ items: ComparativoAdcMes[] }> => {
+    const { data } = await api.get('/indicadores/comparativo-adc');
+    return data;
+  },
+
+  saveComparativoAdc: async (payload: Partial<ComparativoAdcMes> & { ano: number; mes: number }) => {
+    const { data } = await api.put('/indicadores/comparativo-adc', payload);
+    return data;
+  },
+
+  deleteComparativoAdc: async (ano: number, mes: number) => {
+    const { data } = await api.delete('/indicadores/comparativo-adc', { params: { ano, mes } });
     return data;
   },
 

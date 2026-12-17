@@ -18,16 +18,16 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
-  CloudRain,
+  Cog,
   Cpu,
   Download,
   Flag,
-  Hammer,
   Info,
   MapPin,
   MessageSquare,
   Pencil,
   Percent,
+  MessageSquarePlus,
   Plus,
   Repeat,
   RotateCcw,
@@ -440,7 +440,7 @@ type ObsDiariasPlano = Record<string, { id: number; titulo: string; descricao: s
 
 const chaveDataObs = (data: string | undefined) => (data ?? "").replace(/T.*/, "").slice(0, 10);
 
-/** Observação diária no despacho entra sempre como problema de execução. */
+/** Observação diária no despacho entra como problema de execução e também como contestação. */
 const diaTemObsDiaria = (data: string | undefined, diarias: ObsDiariasPlano) => {
   const chave = chaveDataObs(data);
   return chave.length > 0 && Boolean(diarias?.[chave]);
@@ -473,7 +473,7 @@ const resumoClassesDia = (detalhes: DetalheClasse[] | undefined, diarias?: ObsDi
     if (selimpProblemaBateria(detalhe)) despachosBateriaSelimp += despachosDoDia(detalhe);
     if (ddmxProblemaBateria(detalhe)) despachosBateriaDdmx += despachosDoDia(detalhe);
     if (detalhe.classe_auto === "execucao" || diaTemObsDiaria(detalhe.data, diarias)) execucao += 1;
-    if (detalhe.contestado) contestacao += 1;
+    if (detalhe.contestado || diaTemObsDiaria(detalhe.data, diarias)) contestacao += 1;
   }
   return { bateriaSelimp, bateriaDdmx, despachosBateriaSelimp, despachosBateriaDdmx, execucao, contestacao };
 };
@@ -653,24 +653,25 @@ const OBS_DIARIA_CATEGORIES = [
     tableIconClass: "text-blue-500",
   },
   {
-    id: "chuva",
-    label: "Chuva / Intempérie",
-    Icon: CloudRain,
+    id: "problema_operacional",
+    label: "Problema operacional",
+    Icon: Cog,
+    colorClass: "border-rose-500/50 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20",
+    activeClass: "border-rose-500 bg-rose-500/25 text-rose-700 dark:text-rose-200 ring-2 ring-rose-500/40",
+    tableIconClass: "text-rose-500",
+  },
+  {
+    id: "contestacao_plano",
+    label: "Contestação do plano",
+    Icon: ShieldAlert,
     colorClass: "border-sky-500/50 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20",
     activeClass: "border-sky-500 bg-sky-500/25 text-sky-700 dark:text-sky-200 ring-2 ring-sky-500/40",
     tableIconClass: "text-sky-500",
   },
   {
-    id: "obra",
-    label: "Obra / Interdição",
-    Icon: Hammer,
-    colorClass: "border-yellow-500/50 bg-yellow-500/10 text-yellow-700 dark:text-yellow-300 hover:bg-yellow-500/20",
-    activeClass: "border-yellow-500 bg-yellow-500/25 text-yellow-700 dark:text-yellow-200 ring-2 ring-yellow-500/40",
-    tableIconClass: "text-yellow-500",
-  },
-  {
     id: "outro",
     label: "Outro motivo",
+    wide: true,
     Icon: MessageSquare,
     colorClass: "border-slate-500/50 bg-slate-500/10 text-slate-700 dark:text-slate-300 hover:bg-slate-500/20",
     activeClass: "border-slate-500 bg-slate-500/25 text-slate-700 dark:text-slate-200 ring-2 ring-slate-500/40",
@@ -749,12 +750,12 @@ type ObsGlobalCategoria = (typeof OBS_GLOBAL_CATEGORIES)[number]["id"];
 
 const getObsDiariaCategory = (titulo: string) => {
   const t = (titulo ?? "").toLowerCase();
+  if (t.includes("operacional")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "problema_operacional")!;
+  if (t.includes("contesta")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "contestacao_plano")!;
   if (t.includes("bateria")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "bateria")!;
   if (t.includes("despacho") || t.includes("alerta") || t.includes("problema no despacho")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "alerta_despacho")!;
   if (t.includes("manutenção") || t.includes("manutencao") || t.includes("veículo") || t.includes("veiculo") || t.includes("frota")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "manutencao")!;
   if (t.includes("subprefeito") || t.includes("subprefeitura") || t.includes("demanda sub")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "demanda_sub")!;
-  if (t.includes("chuva") || t.includes("intempérie") || t.includes("intemperie") || t.includes("chuva")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "chuva")!;
-  if (t.includes("obra") || t.includes("interdição") || t.includes("interdicao") || t.includes("bloqueio")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "obra")!;
   return OBS_DIARIA_CATEGORIES.find((c) => c.id === "outro")!;
 };
 
@@ -2249,7 +2250,7 @@ export default function IPTPage() {
                             setModalObsDiariaCategoria(cat.id as ObsDiariaCategoria);
                             setModalObsDiariaTitulo(cat.label);
                           }}
-                          className={`flex items-center gap-2 rounded-xl border p-2.5 text-left text-xs font-semibold transition-all duration-150 ${isSelected ? cat.activeClass : cat.colorClass}`}
+                          className={`flex items-center gap-2 rounded-xl border p-2.5 text-left text-xs font-semibold transition-all duration-150 ${"wide" in cat ? "col-span-2" : ""} ${isSelected ? cat.activeClass : cat.colorClass}`}
                         >
                           <Icon className="h-4 w-4 shrink-0" />
                           <span className="leading-tight">{cat.label}</span>
@@ -3596,9 +3597,9 @@ export default function IPTPage() {
                                         setModalObsGlobalDescricao("");
                                         setModalObsGlobalOpen(true);
                                       }}
-                                      className="inline-flex items-center gap-1.5 rounded-xl border border-border/70 bg-muted/60 px-3 py-2 text-xs font-medium text-foreground hover:bg-muted transition-colors dark:bg-muted/40"
+                                      className="inline-flex items-center gap-2 rounded-xl border border-red-400/70 bg-gradient-to-r from-red-500 to-rose-600 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-red-500/30 transition-all hover:-translate-y-0.5 hover:from-red-400 hover:to-rose-500 hover:shadow-red-500/50 active:translate-y-0"
                                     >
-                                      <Plus className="h-3.5 w-3.5" />
+                                      <Plus className="h-4 w-4" />
                                       Adicionar observação global
                                     </button>
                                   )}
@@ -3654,8 +3655,9 @@ export default function IPTPage() {
                                                   : pctSel != null && pctSel > 0 && pctSel < 60
                                                   ? "bg-red-500/5"
                                                   : "bg-transparent";
+                                              const temObsNoDia = Boolean(observacoes.diarias[row.plano]?.[d.data.replace(/T.*/, "")]);
                                               return (
-                                                <tr key={d.data} className={`border-b border-border/60 ${rowBg}`}>
+                                                <tr key={d.data} className={`border-b border-border/60 ${temObsNoDia ? "bg-amber-500/10 shadow-[inset_3px_0_0_0_rgb(245,158,11)]" : rowBg}`}>
                                                   <td className="py-2 px-2 font-mono font-medium">
                                                     <span className="flex items-center gap-1.5">
                                                       <Calendar className="h-3.5 w-3.5 text-slate-500" />
@@ -3741,7 +3743,7 @@ export default function IPTPage() {
                                                           {d.bateria_selimp && <ClasseAutoPill kind="bateria_selimp" />}
                                                           {d.bateria_ddmx && <ClasseAutoPill kind="bateria_ddmx" />}
                                                           {(d.classe_auto === "execucao" || Boolean(obsDiaria)) && <ClasseAutoPill kind="execucao" />}
-                                                          {d.contestado && <ClasseAutoPill kind="contestacao" />}
+                                                          {(d.contestado || Boolean(obsDiaria)) && <ClasseAutoPill kind="contestacao" />}
                                                           {obsGlobal && (() => {
                                                             const GIcon = globalCategory?.Icon ?? AlertTriangle;
                                                             return (
@@ -3765,7 +3767,7 @@ export default function IPTPage() {
                                                                   <button
                                                                     type="button"
                                                                     onClick={(e) => e.stopPropagation()}
-                                                                    className={`inline-flex items-center gap-1 rounded-md px-1 py-0.5 outline-none transition-colors hover:bg-amber-500/20 focus-visible:ring-2 focus-visible:ring-amber-500/50 ${diariaCategory?.tableIconClass ?? "text-amber-500"} ${isRecentDiaria ? "animate-pulse drop-shadow-[0_0_4px_currentColor]" : ""}`}
+                                                                    className={`inline-flex items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2 py-1 outline-none transition-colors hover:bg-amber-500/25 focus-visible:ring-2 focus-visible:ring-amber-500/50 ${diariaCategory?.tableIconClass ?? "text-amber-500"} ${isRecentDiaria ? "animate-pulse drop-shadow-[0_0_4px_currentColor]" : ""}`}
                                                                     title={obsDiaria.titulo}
                                                                     aria-label={`Observação diária: ${obsDiaria.titulo}. Abrir menu`}
                                                                   >
@@ -3815,23 +3817,39 @@ export default function IPTPage() {
                                                               <BatteryWarning className="h-4 w-4" />
                                                             </span>
                                                           )}
-                                                          {!obsDiaria && (
-                                                            <button
-                                                              type="button"
-                                                              onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                setModalObsDiariaSetor(row.plano);
-                                                                setModalObsDiariaData(dateKey);
-                                                                setModalObsDiariaTitulo("");
-                                                                setModalObsDiariaCategoria("");
-                                                                setModalObsDiariaOpen(true);
-                                                              }}
-                                                              className={`inline-flex items-center gap-0.5 p-1 rounded-lg text-muted-foreground/60 hover:bg-muted/60 hover:text-foreground transition-all ${isRecentDiaria ? "ring-2 ring-amber-400/60 animate-pulse" : ""}`}
-                                                              title="Adicionar observação diária"
-                                                            >
-                                                              <Plus className="h-3.5 w-3.5" />
-                                                            </button>
-                                                          )}
+                                                          {!obsDiaria && (() => {
+                                                            const pSel = toNum(d.percentual_selimp) ?? 0;
+                                                            const pNosso = toNum(d.percentual_nosso) ?? 0;
+                                                            const zerado =
+                                                              d.esperado &&
+                                                              (row.origem === "somente_nosso"
+                                                                ? pNosso === 0
+                                                                : row.origem === "somente_selimp"
+                                                                ? pSel === 0
+                                                                : pNosso === 0 && pSel === 0);
+                                                            return (
+                                                              <button
+                                                                type="button"
+                                                                onClick={(e) => {
+                                                                  e.stopPropagation();
+                                                                  setModalObsDiariaSetor(row.plano);
+                                                                  setModalObsDiariaData(dateKey);
+                                                                  setModalObsDiariaTitulo("");
+                                                                  setModalObsDiariaCategoria("");
+                                                                  setModalObsDiariaOpen(true);
+                                                                }}
+                                                                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-all ${
+                                                                  zerado
+                                                                    ? "animate-pulse border-fuchsia-400 bg-fuchsia-500/25 text-fuchsia-700 shadow-[0_0_16px_rgba(217,70,239,0.8)] ring-2 ring-fuchsia-400/60 hover:bg-fuchsia-500/40 dark:text-fuchsia-100"
+                                                                    : "border-cyan-400/70 bg-cyan-500/15 text-cyan-700 shadow-[0_0_8px_rgba(34,211,238,0.45)] hover:bg-cyan-500/30 dark:text-cyan-200"
+                                                                } ${isRecentDiaria ? "ring-2 ring-amber-400/60" : ""}`}
+                                                                title={zerado ? "Percentual zerado — registre o motivo" : "Adicionar observação diária"}
+                                                              >
+                                                                <MessageSquarePlus className="h-3.5 w-3.5" />
+                                                                Adicionar obs.
+                                                              </button>
+                                                            );
+                                                          })()}
                                                         </span>
                                                       );
                                                     })()}

@@ -2910,4 +2910,92 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
       client.release();
     }
   });
+  // ── Comparativo ADC mensal: oficial (CLIMP) x estimado (Limpebras), lançado manualmente ──
+  const COMPARATIVO_CAMPOS = [
+    { key: "adc", max: 100 },
+    { key: "ipt", max: 40 },
+    { key: "if", max: 20 },
+    { key: "ird", max: 20 },
+    { key: "ia", max: 20 },
+  ] as const;
+  const COMPARATIVO_PREFIXOS = ["oficial", "est"] as const;
+
+  fastify.get("/indicadores/comparativo-adc", async () => {
+    const client = await pool.connect();
+    try {
+      const res = await client.query(
+        `SELECT * FROM adc_comparativo_mensal WHERE (ano > 2026 OR (ano = 2026 AND mes >= 6)) ORDER BY ano, mes`
+      );
+      const num = (v: unknown) => (v != null ? Number(v) : null);
+      return {
+        items: res.rows.map((r: any) => {
+          const out: Record<string, unknown> = { ano: r.ano, mes: r.mes, observacao: String(r.observacao ?? ""), updated_at: r.updated_at };
+          for (const p of COMPARATIVO_PREFIXOS) for (const c of COMPARATIVO_CAMPOS) out[`${p}_${c.key}`] = num(r[`${p}_${c.key}`]);
+          return out;
+        }),
+      };
+    } finally {
+      client.release();
+    }
+  });
+
+  fastify.put<{ Body: Record<string, unknown> }>("/indicadores/comparativo-adc", async (request, reply) => {
+    const user = await requireHost(request, reply);
+    if (!user) return;
+    const body = (request.body ?? {}) as Record<string, any>;
+    const ano = Number(body.ano);
+    const mes = Number(body.mes);
+    if (!Number.isFinite(ano) || !Number.isFinite(mes) || mes < 1 || mes > 12) {
+      return reply.code(400).send({ detail: "ano e mes inválidos" });
+    }
+    const valores: Array<number | null> = [];
+    const colunas: string[] = [];
+    for (const p of COMPARATIVO_PREFIXOS) {
+      for (const c of COMPARATIVO_CAMPOS) {
+        const raw = body[`${p}_${c.key}`];
+        let v: number | null = null;
+        if (raw !== null && raw !== undefined && raw !== "") {
+          v = Number(raw);
+          if (!Number.isFinite(v) || v < 0 || v > c.max) {
+            return reply.code(400).send({ detail: `${p}_${c.key} deve estar entre 0 e ${c.max}` });
+          }
+        }
+        colunas.push(`${p}_${c.key}`);
+        valores.push(v);
+      }
+    }
+    const observacao = String(body.observacao ?? "").trim();
+    const client = await pool.connect();
+    try {
+      const params = [ano, mes, ...valores, observacao];
+      const placeholders = params.map((_, i) => `$${i + 1}`).join(", ");
+      const sets = [...colunas, "observacao"].map((c) => `${c} = EXCLUDED.${c}`).join(", ");
+      await client.query(
+        `INSERT INTO adc_comparativo_mensal (ano, mes, ${colunas.join(", ")}, observacao, updated_at)
+         VALUES (${placeholders}, NOW())
+         ON CONFLICT (ano, mes) DO UPDATE SET ${sets}, updated_at = NOW()`,
+        params
+      );
+      return { ok: true, ano, mes };
+    } finally {
+      client.release();
+    }
+  });
+
+  fastify.delete<{ Querystring: { ano?: string; mes?: string } }>("/indicadores/comparativo-adc", async (request, reply) => {
+    const user = await requireHost(request, reply);
+    if (!user) return;
+    const ano = Number(request.query.ano);
+    const mes = Number(request.query.mes);
+    if (!Number.isFinite(ano) || !Number.isFinite(mes) || mes < 1 || mes > 12) {
+      return reply.code(400).send({ detail: "ano e mes são obrigatórios (mes 1-12)" });
+    }
+    const client = await pool.connect();
+    try {
+      await client.query(`DELETE FROM adc_comparativo_mensal WHERE ano = $1 AND mes = $2`, [ano, mes]);
+      return { ok: true, ano, mes };
+    } finally {
+      client.release();
+    }
+  });
 };

@@ -24,8 +24,8 @@ import {
   Battery,
   Wrench,
   Flag,
-  CloudRain,
-  Hammer,
+  Cog,
+  ShieldAlert,
   MessageSquare,
   Calendar,
   X,
@@ -136,22 +136,23 @@ const OBS_DIARIA_CATEGORIES = [
     activeClass: "border-blue-500 bg-blue-500/25 text-blue-700 dark:text-blue-200 ring-2 ring-blue-500/40",
   },
   {
-    id: "chuva",
-    label: "Chuva / Intempérie",
-    Icon: CloudRain,
+    id: "problema_operacional",
+    label: "Problema operacional",
+    Icon: Cog,
+    colorClass: "border-rose-500/50 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20",
+    activeClass: "border-rose-500 bg-rose-500/25 text-rose-700 dark:text-rose-200 ring-2 ring-rose-500/40",
+  },
+  {
+    id: "contestacao_plano",
+    label: "Contestação do plano",
+    Icon: ShieldAlert,
     colorClass: "border-sky-500/50 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20",
     activeClass: "border-sky-500 bg-sky-500/25 text-sky-700 dark:text-sky-200 ring-2 ring-sky-500/40",
   },
   {
-    id: "obra",
-    label: "Obra / Interdição",
-    Icon: Hammer,
-    colorClass: "border-yellow-500/50 bg-yellow-500/10 text-yellow-700 dark:text-yellow-300 hover:bg-yellow-500/20",
-    activeClass: "border-yellow-500 bg-yellow-500/25 text-yellow-700 dark:text-yellow-200 ring-2 ring-yellow-500/40",
-  },
-  {
     id: "outro",
     label: "Outro motivo",
+    wide: true,
     Icon: MessageSquare,
     colorClass: "border-slate-500/50 bg-slate-500/10 text-slate-700 dark:text-slate-300 hover:bg-slate-500/20",
     activeClass: "border-slate-500 bg-slate-500/25 text-slate-700 dark:text-slate-200 ring-2 ring-slate-500/40",
@@ -163,13 +164,13 @@ type ObsDiariaCategoria = (typeof OBS_DIARIA_CATEGORIES)[number]["id"];
 /** Mapeia um título já salvo de volta para a categoria (para ícone + destaque no modal). */
 function getObsCategoria(titulo: string): (typeof OBS_DIARIA_CATEGORIES)[number] {
   const t = titulo.toLowerCase();
+  if (t.includes("operacional")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "problema_operacional")!;
+  if (t.includes("contesta")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "contestacao_plano")!;
   if (t.includes("bateria")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "bateria")!;
   if (t.includes("despacho") || t.includes("alerta")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "alerta_despacho")!;
   if (t.includes("manuten") || t.includes("veículo") || t.includes("veiculo") || t.includes("frota"))
     return OBS_DIARIA_CATEGORIES.find((c) => c.id === "manutencao")!;
   if (t.includes("subpref") || t.includes("demanda")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "demanda_sub")!;
-  if (t.includes("chuva") || t.includes("intemp")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "chuva")!;
-  if (t.includes("obra") || t.includes("interdi") || t.includes("bloqueio")) return OBS_DIARIA_CATEGORIES.find((c) => c.id === "obra")!;
   return OBS_DIARIA_CATEGORIES.find((c) => c.id === "outro")!;
 }
 
@@ -1393,7 +1394,7 @@ export default function DespachosPage() {
                               setObsCategoria(cat.id);
                               setObsTitulo(cat.label);
                             }}
-                            className={`flex items-center gap-2 rounded-xl border p-2.5 text-left text-xs font-semibold transition-all duration-150 ${isSelected ? cat.activeClass : cat.colorClass}`}
+                            className={`flex items-center gap-2 rounded-xl border p-2.5 text-left text-xs font-semibold transition-all duration-150 ${"wide" in cat ? "col-span-2" : ""} ${isSelected ? cat.activeClass : cat.colorClass}`}
                           >
                             <Icon className="h-4 w-4 shrink-0" />
                             <span className="leading-tight">{cat.label}</span>
