@@ -217,6 +217,21 @@ function computeSacsOverdueBySub(items: SAC[]): SACOverdueBySubDatum[] {
   return SUBPREFEITURAS.map((sub) => map[sub.code]);
 }
 
+function ManualValueChip({ observacao, inline = false }: { observacao: string; inline?: boolean }) {
+  return (
+    <span
+      title={observacao.trim() || "Valor informado manualmente"}
+      className={
+        inline
+          ? "ml-2 inline-flex items-center rounded-full bg-amber-400/90 px-2 py-0.5 align-middle text-[10px] font-bold uppercase tracking-wide text-amber-950"
+          : "inline-flex items-center rounded-full bg-amber-400/90 px-3 py-1 text-xs font-bold uppercase tracking-wide text-amber-950"
+      }
+    >
+      Valor manual
+    </span>
+  );
+}
+
 function DashboardContent() {
   const [selectedMonth, setSelectedMonth] = useState(() => startOfMonth(new Date()));
   const [adcOverrideOpen, setAdcOverrideOpen] = useState(false);
@@ -228,8 +243,12 @@ function DashboardContent() {
 
   const { kpisData, sacsData, cncsData, isLoading, mutate } = useDashboardData(dataInicio, dataFim);
 
-  const adcManual = Boolean(kpisData?.adc_override?.ativo);
-  const adcManualObservacao = kpisData?.adc_override?.observacao ?? "";
+  const adcOv = kpisData?.adc_override;
+  const adcManual = Boolean(adcOv?.ativo);
+  // Modo "total": todos os cards viram alerta. Por indicador: só o que foi marcado fica manual.
+  const adcTotalManual = Boolean(adcOv?.ativo && adcOv.modo === "total");
+  const manuais = adcOv?.ativo && adcOv.modo !== "total" ? adcOv.manuais : undefined;
+  const adcManualObservacao = adcOv?.observacao ?? "";
 
   const indicators = useMemo(() => {
     if (!kpisData) return null;
@@ -239,12 +258,12 @@ function DashboardContent() {
     const iptOficialPontos = kpisData.indicadores?.ipt?.pontuacao || 0;
     const iptValor = kpisData.indicadores?.ipt?.valor ?? null;
     const iptPrevisao =
-      !kpisData.adc_override?.ativo && kpisData.ipt_sem_dados && kpisData.ipt_previsao
+      !adcTotalManual && !manuais?.ipt && kpisData.ipt_sem_dados && kpisData.ipt_previsao
         ? kpisData.ipt_previsao
         : null;
     const iptPontos = iptPrevisao ? iptPrevisao.pontuacao : iptOficialPontos;
     const totalADC =
-      kpisData.adc_override?.ativo && kpisData.adc_override.adc_total != null
+      adcTotalManual && kpisData.adc_override?.adc_total != null
         ? kpisData.adc_override.adc_total
         : irdPontos + iaPontos + ifPontos + iptPontos;
     const percentualADC = (totalADC / 100) * 100;
@@ -263,7 +282,7 @@ function DashboardContent() {
       sacs_hoje: kpisData.sacs_hoje || 0,
       cncs_urgentes: kpisData.cncs_urgentes || 0,
     };
-  }, [kpisData]);
+  }, [kpisData, adcTotalManual, manuais?.ipt]);
 
   const iptSemDados = Boolean(kpisData?.ipt_sem_dados);
 
@@ -396,16 +415,20 @@ function DashboardContent() {
                   <CardTitle className="text-sm font-medium text-white/95 dark:text-blue-300">IA - ÍNDICADOR DE ATENDIMENTO</CardTitle>
                 </CardHeader>
                 <CardContent className="p-0 relative z-10">
-                  {adcManual ? (
+                  {adcTotalManual ? (
                     <ManualIndicatorBadge observacao={adcManualObservacao} iconClassName="text-white/90" />
                   ) : (
                     <>
                   <div className="mb-1 text-lg font-semibold text-white/85 dark:text-blue-200/80">
                     {indicators.data?.IA?.pontuacao || 0} Pontos
                   </div>
+                  {manuais?.ia ? (
+                    <ManualValueChip observacao={adcManualObservacao} />
+                  ) : (
                   <div className="text-4xl tracking-tight font-bold text-white drop-shadow-md">
                     {indicators.data?.IA?.valor?.toFixed(1) || "0"}%
                   </div>
+                  )}
                     </>
                   )}
                 </CardContent>
@@ -425,16 +448,20 @@ function DashboardContent() {
                   <CardTitle className="text-sm font-medium text-white/95 dark:text-emerald-300">IRD - ÍNDICADOR DE RECLAMAÇÕES POR DOMICÍLIO</CardTitle>
                 </CardHeader>
                 <CardContent className="p-0 relative z-10">
-                  {adcManual ? (
+                  {adcTotalManual ? (
                     <ManualIndicatorBadge observacao={adcManualObservacao} iconClassName="text-white/90" />
                   ) : (
                     <>
                   <div className="mb-1 text-lg font-semibold text-white/85 dark:text-emerald-200/80">
                     {indicators.data?.IRD?.pontuacao || 0} Pontos
                   </div>
+                  {manuais?.ird ? (
+                    <ManualValueChip observacao={adcManualObservacao} />
+                  ) : (
                   <div className="text-4xl tracking-tight font-bold text-white drop-shadow-md">
                     {indicators.data?.IRD?.valor?.toFixed(2) || "0"}
                   </div>
+                  )}
                     </>
                   )}
                 </CardContent>
@@ -454,16 +481,20 @@ function DashboardContent() {
                   <CardTitle className="text-sm font-medium text-white/95 dark:text-amber-300">IF - ÍNDICADOR DE FISCALIZAÇÃO</CardTitle>
                 </CardHeader>
                 <CardContent className="p-0 relative z-10">
-                  {adcManual ? (
+                  {adcTotalManual ? (
                     <ManualIndicatorBadge observacao={adcManualObservacao} iconClassName="text-white/90" />
                   ) : (
                     <>
                   <div className="mb-1 text-lg font-semibold text-white/85 dark:text-amber-200/80">
                     {indicators.data?.IF?.pontuacao || 0} Pontos
                   </div>
+                  {manuais?.if ? (
+                    <ManualValueChip observacao={adcManualObservacao} />
+                  ) : (
                   <div className="text-4xl tracking-tight font-bold text-white drop-shadow-md">
                     {indicators.data?.IF?.valor?.toFixed(1) || "0"}%
                   </div>
+                  )}
                     </>
                   )}
                 </CardContent>
@@ -484,7 +515,7 @@ function DashboardContent() {
                 </CardHeader>
                 {indicators.iptPrevisao && <ForecastWatermark className="text-white" />}
                 <CardContent className="p-0 relative z-10">
-                  {adcManual ? (
+                  {adcTotalManual ? (
                     <ManualIndicatorBadge observacao={adcManualObservacao} iconClassName="text-white/90" />
                   ) : indicators.iptPrevisao ? (
                     <>
@@ -505,10 +536,14 @@ function DashboardContent() {
                     <>
                   <div className="mb-1 text-lg font-semibold text-white/85 dark:text-purple-200/80">
                     {(iptSemDados ? 0 : indicators.data?.IPT?.pontuacao) ?? 0} Pontos
+                    {manuais?.ipt && <ManualValueChip observacao={adcManualObservacao} inline />}
                     {iptSemDados && (
                       <span className="text-xs text-white/70 dark:text-purple-300/70 block mt-1 leading-tight"> (Clique para importar planilha Reports)</span>
                     )}
                   </div>
+                  {manuais?.ipt && !(indicators.data?.IPT?.valor) ? (
+                    <ManualValueChip observacao={adcManualObservacao} />
+                  ) : (
                   <div className="text-4xl tracking-tight font-bold text-white drop-shadow-md">
                     {iptSemDados
                       ? "0%"
@@ -516,6 +551,7 @@ function DashboardContent() {
                         ? `${indicators.data.IPT.valor.toFixed(1)}%`
                         : "--"}
                   </div>
+                  )}
                     </>
                   )}
                 </CardContent>

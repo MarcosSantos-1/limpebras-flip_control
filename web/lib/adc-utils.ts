@@ -22,3 +22,17 @@ export function glosaSimuladaFromTotal(adcTotal: number): number {
   const info = descontoADC(adcTotal);
   return (VALOR_MENSAL_CONTRATO * (100 - info.percentual)) / 100;
 }
+
+/** Pontuação do IPT (0–40) por faixa de percentual — espelha o servidor. */
+export function pontuacaoIptDoPercentual(percentual: number): number {
+  if (percentual >= 90) return 40
+  if (percentual >= 80) return 38
+  if (percentual >= 70) return 36
+  if (percentual >= 60) return 32
+  if (percentual >= 50) return 28
+  if (percentual >= 40) return 24
+  if (percentual >= 30) return 20
+  if (percentual >= 20) return 16
+  if (percentual >= 10) return 12
+  return 0
+}

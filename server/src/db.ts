@@ -275,6 +275,8 @@ export async function runMigrations() {
       );
     `);
 
+    await client.query(`ALTER TABLE adc_override_mensal ADD COLUMN IF NOT EXISTS percentual_ipt NUMERIC(6,2)`);
+
     await client.query(`
       CREATE TABLE IF NOT EXISTS adc_comparativo_mensal (
         ano INTEGER NOT NULL,

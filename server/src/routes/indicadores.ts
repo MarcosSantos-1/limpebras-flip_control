@@ -589,6 +589,7 @@ type AdcOverrideRow = {
   pontuacao_ia: string | null;
   pontuacao_if: string | null;
   pontuacao_ipt: string | null;
+  percentual_ipt: string | null;
   adc_total: string | null;
   observacao: string;
 };
@@ -658,7 +659,7 @@ async function fetchAdcOverride(client: any, periodoInicial: string): Promise<Ad
   const [y, m] = periodoInicial.split("-").map(Number);
   if (!y || !m) return null;
   const res = await client.query(
-    `SELECT ano, mes, modo, pontuacao_ird, pontuacao_ia, pontuacao_if, pontuacao_ipt, adc_total, observacao
+    `SELECT ano, mes, modo, pontuacao_ird, pontuacao_ia, pontuacao_if, pontuacao_ipt, percentual_ipt, adc_total, observacao
      FROM adc_override_mensal WHERE ano = $1 AND mes = $2`,
     [y, m]
   );
@@ -697,29 +698,49 @@ function applyAdcOverrideToKpis(payload: Record<string, unknown>, override: AdcO
     };
   }
 
-  const pontuacaoIrd = Number(override.pontuacao_ird ?? 0);
-  const pontuacaoIa = Number(override.pontuacao_ia ?? 0);
-  const pontuacaoIf = Number(override.pontuacao_if ?? 0);
-  const pontuacaoIpt = Number(override.pontuacao_ipt ?? 0);
-  const adcTotal = pontuacaoIrd + pontuacaoIa + pontuacaoIf + pontuacaoIpt;
+  // Override parcial: campo nulo = indicador segue automático.
+  const num = (v: string | null) => (v != null ? Number(v) : null);
+  const ovIrd = num(override.pontuacao_ird);
+  const ovIa = num(override.pontuacao_ia);
+  const ovIf = num(override.pontuacao_if);
+  const ovIptPct = num(override.percentual_ipt);
+  const ovIptPts = num(override.pontuacao_ipt);
+
+  const iptAuto = base.indicadores.ipt;
+  let ipt: Record<string, unknown> = { ...iptAuto };
+  let iptManual = false;
+  if (ovIptPct != null) {
+    ipt = { ...iptAuto, ...pontuacaoIPT(ovIptPct), valor: ovIptPct };
+    iptManual = true;
+  } else if (ovIptPts != null) {
+    ipt = { ...iptAuto, pontuacao: ovIptPts, valor: 0 };
+    iptManual = true;
+  }
+  const ird = ovIrd != null ? { ...base.indicadores.ird, pontuacao: ovIrd, valor: 0 } : base.indicadores.ird;
+  const ia = ovIa != null ? { ...base.indicadores.ia, pontuacao: ovIa, valor: 0 } : base.indicadores.ia;
+  const ifInd = ovIf != null ? { ...base.indicadores.if, pontuacao: ovIf, valor: 0 } : base.indicadores.if;
+
+  const adcTotal =
+    Math.min(Number(ird.pontuacao ?? 0), 20) +
+    Math.min(Number(ia.pontuacao ?? 0), 20) +
+    Math.min(Number(ifInd.pontuacao ?? 0), 20) +
+    Number((ipt as { pontuacao?: number }).pontuacao ?? 0);
 
   return {
     ...base,
-    indicadores: {
-      ird: { ...base.indicadores.ird, pontuacao: pontuacaoIrd, valor: 0 },
-      ia: { ...base.indicadores.ia, pontuacao: pontuacaoIa, valor: 0 },
-      if: { ...base.indicadores.if, pontuacao: pontuacaoIf, valor: 0 },
-      ipt: { ...base.indicadores.ipt, pontuacao: pontuacaoIpt, valor: 0 },
-    },
+    ipt_sem_dados: iptManual ? false : base.ipt_sem_dados,
+    indicadores: { ird, ia, if: ifInd, ipt },
     adc_override: {
       ativo: true,
       modo: "por_indicador" as const,
       observacao,
       adc_total: adcTotal,
-      pontuacao_ird: pontuacaoIrd,
-      pontuacao_ia: pontuacaoIa,
-      pontuacao_if: pontuacaoIf,
-      pontuacao_ipt: pontuacaoIpt,
+      pontuacao_ird: ovIrd ?? undefined,
+      pontuacao_ia: ovIa ?? undefined,
+      pontuacao_if: ovIf ?? undefined,
+      pontuacao_ipt: ovIptPts ?? undefined,
+      percentual_ipt: ovIptPct ?? undefined,
+      manuais: { ird: ovIrd != null, ia: ovIa != null, if: ovIf != null, ipt: iptManual },
     },
   };
 }
@@ -1037,12 +1058,16 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
       };
 
       const override = await fetchAdcOverride(client, inicio);
-      if (override) {
-        return applyAdcOverrideToKpis(basePayload, override);
+      const applied = override ? applyAdcOverrideToKpis(basePayload, override) : null;
+      const iptManual = Boolean(
+        (applied as { adc_override?: { manuais?: { ipt?: boolean } } } | null)?.adc_override?.manuais?.ipt
+      );
+      if (applied && (override!.modo === "total" || iptManual)) {
+        return applied;
       }
 
       const iptPrevisao = iptSemDados ? await calcularIptPrevisaoServicos(client, inicio, fim) : null;
-      return { ...basePayload, ipt_previsao: iptPrevisao };
+      return { ...(applied ?? basePayload), ipt_previsao: iptPrevisao };
       } finally {
         client.release();
       }
@@ -2781,7 +2806,7 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
     const client = await pool.connect();
     try {
       const res = await client.query(
-        `SELECT ano, mes, modo, pontuacao_ird, pontuacao_ia, pontuacao_if, pontuacao_ipt, adc_total, observacao, updated_at
+        `SELECT ano, mes, modo, pontuacao_ird, pontuacao_ia, pontuacao_if, pontuacao_ipt, percentual_ipt, adc_total, observacao, updated_at
          FROM adc_override_mensal WHERE ano = $1 AND mes = $2`,
         [ano, mes]
       );
@@ -2798,6 +2823,7 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
         pontuacao_ia: row.pontuacao_ia != null ? Number(row.pontuacao_ia) : null,
         pontuacao_if: row.pontuacao_if != null ? Number(row.pontuacao_if) : null,
         pontuacao_ipt: row.pontuacao_ipt != null ? Number(row.pontuacao_ipt) : null,
+        percentual_ipt: row.percentual_ipt != null ? Number(row.percentual_ipt) : null,
         adc_total: row.adc_total != null ? Number(row.adc_total) : null,
         observacao: String(row.observacao ?? ""),
         updated_at: row.updated_at,
@@ -2816,6 +2842,7 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
       pontuacao_ia?: number | null;
       pontuacao_if?: number | null;
       pontuacao_ipt?: number | null;
+      percentual_ipt?: number | null;
       adc_total?: number | null;
       observacao: string;
     };
@@ -2823,7 +2850,7 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
     const user = await requireHost(request, reply);
     if (!user) return;
 
-    const { ano, mes, modo, pontuacao_ird, pontuacao_ia, pontuacao_if, pontuacao_ipt, adc_total, observacao } =
+    const { ano, mes, modo, pontuacao_ird, pontuacao_ia, pontuacao_if, pontuacao_ipt, percentual_ipt, adc_total, observacao } =
       request.body ?? ({} as any);
 
     if (!Number.isFinite(ano) || !Number.isFinite(mes) || mes < 1 || mes > 12) {
@@ -2833,7 +2860,7 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.code(400).send({ detail: "modo deve ser por_indicador ou total" });
     }
     const obs = String(observacao ?? "").trim();
-    if (!obs) {
+    if (modo === "total" && !obs) {
       return reply.code(400).send({ detail: "observacao é obrigatória no modo manual" });
     }
 
@@ -2848,12 +2875,19 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
         { name: "pontuacao_ia", val: pontuacao_ia, max: 20 },
         { name: "pontuacao_if", val: pontuacao_if, max: 20 },
         { name: "pontuacao_ipt", val: pontuacao_ipt, max: 40 },
+        { name: "percentual_ipt", val: percentual_ipt, max: 100 },
       ];
+      let algum = false;
       for (const { name, val, max } of limits) {
+        if (val == null) continue; // nulo = automático
+        algum = true;
         const n = Number(val);
         if (!Number.isFinite(n) || n < 0 || n > max) {
           return reply.code(400).send({ detail: `${name} deve estar entre 0 e ${max}` });
         }
+      }
+      if (!algum) {
+        return reply.code(400).send({ detail: "Informe ao menos um indicador manual" });
       }
     }
 
@@ -2861,14 +2895,15 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       await client.query(
         `INSERT INTO adc_override_mensal
-           (ano, mes, modo, pontuacao_ird, pontuacao_ia, pontuacao_if, pontuacao_ipt, adc_total, observacao, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+           (ano, mes, modo, pontuacao_ird, pontuacao_ia, pontuacao_if, pontuacao_ipt, percentual_ipt, adc_total, observacao, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
          ON CONFLICT (ano, mes) DO UPDATE SET
            modo = EXCLUDED.modo,
            pontuacao_ird = EXCLUDED.pontuacao_ird,
            pontuacao_ia = EXCLUDED.pontuacao_ia,
            pontuacao_if = EXCLUDED.pontuacao_if,
            pontuacao_ipt = EXCLUDED.pontuacao_ipt,
+           percentual_ipt = EXCLUDED.percentual_ipt,
            adc_total = EXCLUDED.adc_total,
            observacao = EXCLUDED.observacao,
            updated_at = NOW()`,
@@ -2876,10 +2911,11 @@ export const indicadoresRoutes: FastifyPluginAsync = async (fastify) => {
           ano,
           mes,
           modo,
-          modo === "por_indicador" ? Number(pontuacao_ird) : null,
-          modo === "por_indicador" ? Number(pontuacao_ia) : null,
-          modo === "por_indicador" ? Number(pontuacao_if) : null,
-          modo === "por_indicador" ? Number(pontuacao_ipt) : null,
+          modo === "por_indicador" && pontuacao_ird != null ? Number(pontuacao_ird) : null,
+          modo === "por_indicador" && pontuacao_ia != null ? Number(pontuacao_ia) : null,
+          modo === "por_indicador" && pontuacao_if != null ? Number(pontuacao_if) : null,
+          modo === "por_indicador" && pontuacao_ipt != null && percentual_ipt == null ? Number(pontuacao_ipt) : null,
+          modo === "por_indicador" && percentual_ipt != null ? Number(percentual_ipt) : null,
           modo === "total" ? Number(adc_total) : null,
           obs,
         ]

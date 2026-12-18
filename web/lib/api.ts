@@ -357,11 +357,15 @@ export interface AdcOverrideInfo {
   ativo: boolean;
   modo?: "por_indicador" | "total";
   observacao?: string;
-  adc_total?: number;
-  pontuacao_ird?: number;
-  pontuacao_ia?: number;
-  pontuacao_if?: number;
-  pontuacao_ipt?: number;
+  adc_total?: number | null;
+  pontuacao_ird?: number | null;
+  pontuacao_ia?: number | null;
+  pontuacao_if?: number | null;
+  pontuacao_ipt?: number | null;
+  /** IPT informado em percentual; a pontuação é derivada da faixa. */
+  percentual_ipt?: number | null;
+  /** Quais indicadores estão manuais (os demais seguem automáticos). */
+  manuais?: { ird: boolean; ia: boolean; if: boolean; ipt: boolean };
 }
 
 export interface AdcOverrideRecord extends AdcOverrideInfo {
@@ -1728,6 +1732,7 @@ export const apiService = {
     pontuacao_ia?: number | null;
     pontuacao_if?: number | null;
     pontuacao_ipt?: number | null;
+    percentual_ipt?: number | null;
     adc_total?: number | null;
     observacao: string;
   }) => {

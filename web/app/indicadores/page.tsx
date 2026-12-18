@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { MainLayout } from "@/components/layout/main-layout";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { apiService, type AdcOverrideRecord, type EspelhoPareamentoResponse } from "@/lib/api";
-import { descontoADC, glosaSimuladaFromTotal } from "@/lib/adc-utils";
+import { descontoADC, glosaSimuladaFromTotal, pontuacaoIptDoPercentual } from "@/lib/adc-utils";
 import { ManualIndicatorAlert } from "@/components/manual-indicator-badge";
 import { endOfMonth, format, startOfMonth } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -141,7 +141,11 @@ export default function IndicadoresPage() {
     const pontIrd = adcOverride.pontuacao_ird ?? base.ird?.pontuacao ?? 0;
     const pontIa = adcOverride.pontuacao_ia ?? base.ia?.pontuacao ?? 0;
     const pontIf = adcOverride.pontuacao_if ?? base.if?.pontuacao ?? 0;
-    const pontIpt = adcOverride.pontuacao_ipt ?? base.ipt?.pontuacao ?? base.ipt_pontuacao ?? 0;
+    const iptManualPct = adcOverride.percentual_ipt != null;
+    const iptManual = iptManualPct || adcOverride.pontuacao_ipt != null;
+    const pontIpt = iptManualPct
+      ? pontuacaoIptDoPercentual(adcOverride.percentual_ipt as number)
+      : (adcOverride.pontuacao_ipt ?? base.ipt?.pontuacao ?? base.ipt_pontuacao ?? 0);
     const total = pontIrd + pontIa + pontIf + pontIpt;
     const descontoInfo = descontoADC(total);
     const glosa = glosaSimuladaFromTotal(total);
@@ -149,13 +153,20 @@ export default function IndicadoresPage() {
     return {
       ...base,
       manualAtivo: true as const,
-      manualPorIndicador: { ird: true, ia: true, if: true, ipt: true },
+      manualPorIndicador: {
+        ird: adcOverride.pontuacao_ird != null,
+        ia: adcOverride.pontuacao_ia != null,
+        if: adcOverride.pontuacao_if != null,
+        ipt: iptManual,
+      },
       adcTotalManual: true,
       observacao,
       ird: { ...base.ird, pontuacao: pontIrd },
       ia: { ...base.ia, pontuacao: pontIa },
       if: { ...base.if, pontuacao: pontIf },
-      ipt: base.ipt ? { ...base.ipt, pontuacao: pontIpt } : { pontuacao: pontIpt, valor: 0 },
+      ipt: base.ipt
+        ? { ...base.ipt, pontuacao: pontIpt, ...(iptManualPct ? { valor: adcOverride.percentual_ipt as number } : {}) }
+        : { pontuacao: pontIpt, valor: iptManualPct ? (adcOverride.percentual_ipt as number) : 0 },
       ipt_pontuacao: pontIpt,
       pontuacao_total: total,
       percentual_contrato: descontoInfo.percentual,

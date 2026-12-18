@@ -880,7 +880,7 @@ export default function IPTPage() {
   );
 
   const adcOverride = kpisData?.adc_override;
-  const adcManual = Boolean(adcOverride?.ativo);
+  const adcManual = Boolean(adcOverride?.ativo && (adcOverride.modo === "total" || adcOverride.manuais?.ipt));
   const adcManualObservacao = adcOverride?.observacao ?? "";
   const adcManualIptPontuacao =
     adcOverride?.modo === "por_indicador" && adcOverride.pontuacao_ipt != null
